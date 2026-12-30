@@ -66,8 +66,11 @@ component MetricCard inherits Rectangle {
 
 export struct AccountRow { name: string, opening: string, balance: string, }
 
+export struct PivotBookingRow { date: string, category: string, description: string, account: string, amount: string, }
+export struct PivotSummaryRow { category: string, amount: string, }
+
 export component MainWindow inherits Window {
-    title: "Haushaltsbuch 0.4.0";
+    title: "Haushaltsbuch 0.5.0";
     preferred-width: 1250px;
     preferred-height: 800px;
     min-width: 900px;
@@ -114,6 +117,18 @@ export component MainWindow inherits Window {
     callback delete-list-entry(string, string);
     callback save-account(string, string, string);
     callback remove-account(string);
+    in-out property <[PivotBookingRow]> pivot-rows;
+    in-out property <[PivotSummaryRow]> pivot-summary;
+    in-out property <[string]> pivot-years;
+    in-out property <[string]> pivot-categories;
+    in-out property <[string]> pivot-accounts;
+    in-out property <string> pivot-year: "Alle Jahre";
+    in-out property <string> pivot-month: "Alle Monate";
+    in-out property <string> pivot-category: "Alle Kategorien";
+    in-out property <string> pivot-account: "Alle Konten";
+    in-out property <string> pivot-description: "";
+    in-out property <string> pivot-total: "0,00 €";
+    callback pivot-refresh;
     callback save-booking(string, string, string, string, string, bool, bool, int);
     callback delete-booking(int);
     callback refresh-bookings(string);
@@ -174,7 +189,7 @@ export component MainWindow inherits Window {
                     background: transparent; 
                     }
                 Text { 
-                    text: "Version 0.4.0"; 
+                    text: "Version 0.5.0"; 
                     color: #9db3cc; 
                     font-size: 12px; 
                     }
@@ -402,17 +417,76 @@ export component MainWindow inherits Window {
                         font-size: 12px; 
                         }
                     }
-                if root.page == 2 : Rectangle { 
-                    background: root.dark-mode ? #334155 : white; 
-                    border-radius: 14px; 
-                    vertical-stretch: 1;
-                    Text { 
-                        text: "Detaillierte Auswertungen folgen."; 
-                        color: root.dark-mode ? white : #64748b; 
-                        horizontal-alignment: center; 
-                        vertical-alignment: center; 
+                if root.page == 2 : VerticalLayout { spacing: 12px;
+    HorizontalLayout { spacing: 8px;
+        VerticalLayout { spacing: 4px; Text { text: "Jahr"; color: root.dark-mode ? white : #334155; }
+            year-filter := ComboBox { model: root.pivot-years; current-value <=> root.pivot-year; selected(_) => { root.pivot-refresh(); } } }
+        VerticalLayout { spacing: 4px; Text { text: "Monat"; color: root.dark-mode ? white : #334155; }
+            month-filter := ComboBox { model: ["Alle Monate", "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+                current-value <=> root.pivot-month; selected(_) => { root.pivot-refresh(); } } }
+        VerticalLayout { spacing: 4px; Text { text: "Kategorie"; color: root.dark-mode ? white : #334155; }
+            category-filter := ComboBox { model: root.pivot-categories; current-value <=> root.pivot-category; selected(_) => { root.pivot-refresh(); } } }
+        VerticalLayout { spacing: 4px; Text { text: "Konto"; color: root.dark-mode ? white : #334155; }
+            account-filter := ComboBox { model: root.pivot-accounts; current-value <=> root.pivot-account; selected(_) => { root.pivot-refresh(); } } }
+    }
+    HorizontalLayout { spacing: 10px;
+        LineEdit { placeholder-text: "Beschreibung enthält ..."; text <=> root.pivot-description; horizontal-stretch: 1;
+            edited(_) => { root.pivot-refresh(); } }
+        Button { text: "Filter zurücksetzen"; clicked => {
+             year-filter.current-index = 0;
+            month-filter.current-index = 0;
+            category-filter.current-index = 0;
+            account-filter.current-index = 0;
+            root.pivot-year = "Alle Jahre"; 
+            root.pivot-month = "Alle Monate";
+            root.pivot-category = "Alle Kategorien"; 
+            root.pivot-account = "Alle Konten";
+            root.pivot-description = ""; 
+            root.pivot-refresh();
+        } }
+    }
+    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; vertical-stretch: 3;
+        VerticalLayout { padding: 14px; spacing: 8px;
+            Text { text: "Gefilterte Buchungen"; font-size: 18px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+            HorizontalLayout { spacing: 10px;
+                Text { text: "Datum"; min-width: 95px; font-weight: 700; color: root.dark-mode ? white : #334155; }
+                Text { text: "Kategorie / Beschreibung"; horizontal-stretch: 1; font-weight: 700; color: root.dark-mode ? white : #334155; }
+                Text { text: "Konto"; min-width: 115px; font-weight: 700; color: root.dark-mode ? white : #334155; }
+                Text { text: "Betrag"; min-width: 115px; font-weight: 700; color: root.dark-mode ? white : #334155; }
+            }
+            ScrollView { vertical-stretch: 1;
+                VerticalLayout { spacing: 4px;
+                    for b in root.pivot-rows : Rectangle { height: 48px; background: root.dark-mode ? #273449 : #f8fafc; border-radius: 6px;
+                        HorizontalLayout { padding: 7px; spacing: 10px;
+                            Text { text: b.date; min-width: 95px; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 1px;
+                                Text { text: b.category; font-weight: 700; color: root.dark-mode ? white : #334155; }
+                                Text { text: b.description; font-size: 12px; color: root.dark-mode ? #cbd5e1 : #64748b; }
+                            }
+                            Text { text: b.account; min-width: 115px; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
+                            Text { text: b.amount; min-width: 115px; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
                         }
                     }
+                }
+            }
+        }
+    }
+    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; vertical-stretch: 2;
+        VerticalLayout { padding: 14px; spacing: 8px;
+            Text { text: "Summen nach Kategorie"; font-size: 18px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+            ScrollView { vertical-stretch: 1;
+                VerticalLayout { spacing: 4px;
+                    for s in root.pivot-summary : Rectangle { height: 33px; background: root.dark-mode ? #273449 : #f8fafc; border-radius: 6px;
+                        HorizontalLayout { padding: 6px; spacing: 10px;
+                            Text { text: s.category; horizontal-stretch: 1; color: root.dark-mode ? white : #334155; }
+                            Text { text: s.amount; min-width: 130px; color: root.dark-mode ? white : #334155; horizontal-alignment: right; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
                 if root.page == 3 : VerticalLayout { spacing: 12px;
                     HorizontalLayout { spacing: 12px;
                         Text { text: "Konten und Anfangsbestände"; color: root.dark-mode ? white : #334155; horizontal-stretch: 1; font-size: 17px; }

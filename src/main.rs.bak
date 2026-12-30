@@ -4,6 +4,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 mod accounts_extension;
+mod lists_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -66,6 +67,7 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     ui.set_income_text(format_cents(income).into());
     ui.set_expense_text(format_cents(expenses).into());
     accounts_extension::refresh(ui, conn)?;
+    lists_extension::refresh(ui, conn)?;
     Ok(())
 }
 
@@ -75,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = Connection::open(&path)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, datum TEXT NOT NULL, kategorie TEXT NOT NULL, beschreibung TEXT NOT NULL, konto TEXT NOT NULL, betrag_cent INTEGER NOT NULL, paypal INTEGER NOT NULL, regelmaessig INTEGER NOT NULL);")?;
     accounts_extension::migrate(&mut conn)?;
+    lists_extension::migrate(&mut conn)?;
     let db=Rc::new(RefCell::new(conn));
     let ui=MainWindow::new()?;
     ui.set_status_text(format!("Datenbank: {}",path.display()).into());
@@ -89,6 +92,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if cat.trim().is_empty() || acc.trim().is_empty() {return Err("Kategorie und Konto dürfen nicht leer sein.".into());}
             if desc.len()>120 || acc.len()>120 {return Err("Text zu lang (max. 120 Zeichen).".into());}
             let conn=db_save.borrow();
+            if !lists_extension::category_exists(&conn,cat.as_str()).map_err(|e|e.to_string())? {
+                return Err("Bitte eine vorhandene Kategorie auswählen.".into());
+            }
             if !accounts_extension::exists(&conn, acc.as_str()).map_err(|e|e.to_string())? {
                 return Err("Bitte ein vorhandenes Konto auswählen.".into());
             }
@@ -135,6 +141,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(e)=>ui.set_account_error(format!("Fehler: {e}").into())
             },
             Err(e)=>ui.set_account_error(e.into())
+        }
+    });
+    let weak=ui.as_weak(); let db_lists=db.clone();
+    ui.on_save_list_entry(move |kind,old,name| {
+        let Some(ui)=weak.upgrade() else {return};
+        let result=lists_extension::save(&mut db_lists.borrow_mut(),kind.as_str(),old.as_str(),name.as_str());
+        match result {
+            Ok(())=>match load(&ui,&db_lists.borrow()) {
+                Ok(())=>{ui.set_list_dialog_open(false);ui.set_list_error("".into());ui.set_status_text("Eintrag gespeichert.".into());},
+                Err(e)=>ui.set_list_error(format!("Fehler: {e}").into()),
+            },
+            Err(e)=>ui.set_list_error(e.into()),
+        }
+    });
+    let weak=ui.as_weak(); let db_lists_delete=db.clone();
+    ui.on_delete_list_entry(move |kind,name| {
+        let Some(ui)=weak.upgrade() else {return};
+        let conn=db_lists_delete.borrow();
+        match lists_extension::delete(&conn,kind.as_str(),name.as_str()) {
+            Ok(())=>match load(&ui,&conn) {
+                Ok(())=>ui.set_list_error("Eintrag gelöscht.".into()),
+                Err(e)=>ui.set_list_error(format!("Fehler: {e}").into()),
+            },
+            Err(e)=>ui.set_list_error(e.into()),
         }
     });
     ui.run()?;

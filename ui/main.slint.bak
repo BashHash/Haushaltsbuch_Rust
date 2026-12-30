@@ -67,7 +67,7 @@ component MetricCard inherits Rectangle {
 export struct AccountRow { name: string, opening: string, balance: string, }
 
 export component MainWindow inherits Window {
-    title: "Haushaltsbuch 0.2.0";
+    title: "Haushaltsbuch 0.4.0";
     preferred-width: 1250px;
     preferred-height: 800px;
     min-width: 900px;
@@ -100,6 +100,18 @@ export component MainWindow inherits Window {
     in-out property <string> account-edit-opening: "0,00";
     in-out property <string> account-error: "";
     in-out property <string> delete-account-name: "";
+    in-out property <[string]> category-names;
+    in-out property <[string]> description-names;
+    in-out property <bool> list-dialog-open: false;
+    in-out property <string> list-kind: "category";
+    in-out property <string> list-old: "";
+    in-out property <string> list-value: "";
+    in-out property <string> list-error: "";
+    in-out property <string> list-delete-name: "";
+    in-out property <string> selected-category: "";
+    in-out property <string> selected-description: "";
+    callback save-list-entry(string, string, string);
+    callback delete-list-entry(string, string);
     callback save-account(string, string, string);
     callback remove-account(string);
     callback save-booking(string, string, string, string, string, bool, bool, int);
@@ -162,7 +174,7 @@ export component MainWindow inherits Window {
                     background: transparent; 
                     }
                 Text { 
-                    text: "Version 0.2.0"; 
+                    text: "Version 0.4.0"; 
                     color: #9db3cc; 
                     font-size: 12px; 
                     }
@@ -463,7 +475,23 @@ export component MainWindow inherits Window {
                             text: "SQLite-Datenbank: haushaltsbuch.db im lokalen Benutzerverzeichnis.";
                             color: root.dark-mode ? #cbd5e1 : #64748b; 
                             }
-                        Rectangle { 
+                        
+                        Text { text: "Kategorien"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                        HorizontalLayout { spacing: 8px;
+                            ComboBox { model: root.category-names; current-value <=> root.selected-category; horizontal-stretch: 1; }
+                            Button { text: "Neu"; primary: true; clicked => { root.list-kind = "category"; root.list-old = ""; root.list-value = ""; root.list-error = ""; root.list-dialog-open = true; } }
+                            Button { text: "Bearbeiten"; clicked => { if (root.selected-category != "") { root.list-kind = "category"; root.list-old = root.selected-category; root.list-value = root.selected-category; root.list-error = ""; root.list-dialog-open = true; } } }
+                            Button { text: "Löschen"; clicked => { if (root.selected-category != "") { root.list-kind = "category"; root.list-delete-name = root.selected-category; } } }
+                        }
+                        Text { text: "Beschreibungen"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                        HorizontalLayout { spacing: 8px;
+                            ComboBox { model: root.description-names; current-value <=> root.selected-description; horizontal-stretch: 1; }
+                            Button { text: "Neu"; primary: true; clicked => { root.list-kind = "description"; root.list-old = ""; root.list-value = ""; root.list-error = ""; root.list-dialog-open = true; } }
+                            Button { text: "Bearbeiten"; clicked => { if (root.selected-description != "") { root.list-kind = "description"; root.list-old = root.selected-description; root.list-value = root.selected-description; root.list-error = ""; root.list-dialog-open = true; } } }
+                            Button { text: "Löschen"; clicked => { if (root.selected-description != "") { root.list-kind = "description"; root.list-delete-name = root.selected-description; } } }
+                        }
+                        Text { text: root.list-error; color: #ef4444; font-size: 13px; }
+Rectangle { 
                             vertical-stretch: 1; 
                             background: transparent; 
                             }
@@ -502,10 +530,7 @@ export component MainWindow inherits Window {
                     text: "Kategorie"; 
                     color: root.dark-mode ? white : #334155; 
                     }
-                ComboBox { 
-                    model: ["Abhebung", "Auto", "Bank", "Darlehen", "Dienstleistung", "Einkaufen", "Gehalt", "Internetshop", "Medien", "Mitgliedsbeitrag", "Spende", "Telefon", "Urlaub", "Versicherung", "Wohnen", "Sonstiges"];
-                    current-value <=> root.form-category; 
-                    }
+                ComboBox { model: root.category-names; current-value <=> root.form-category; }
                 Text { 
                     text: "Beschreibung"; 
                     color: root.dark-mode ? white : #334155; 
@@ -656,4 +681,33 @@ export component MainWindow inherits Window {
             }
         }
     }
+    
+    if root.list-dialog-open : Rectangle { background: #00000088;
+        Rectangle { width: 480px; height: 265px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 22px; spacing: 14px;
+                Text { text: root.list-kind == "category" ? "Kategorie bearbeiten" : "Beschreibung bearbeiten"; font-size: 21px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                LineEdit { text <=> root.list-value; placeholder-text: "Bezeichnung"; }
+                Text { text: root.list-error; color: #ef4444; font-size: 13px; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout { spacing: 10px;
+                    Button { text: "Abbrechen"; clicked => { root.list-dialog-open = false; root.list-error = ""; } }
+                    Button { text: "Speichern"; primary: true; clicked => { root.save-list-entry(root.list-kind, root.list-old, root.list-value); } }
+                }
+            }
+        }
     }
+    if root.list-delete-name != "" : Rectangle { background: #00000088;
+        Rectangle { width: 480px; height: 185px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 20px; spacing: 18px;
+                Text { text: "Eintrag wirklich löschen?"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                Text { text: "Verwendete Einträge bleiben geschützt."; color: root.dark-mode ? #cbd5e1 : #64748b; }
+                HorizontalLayout { spacing: 12px;
+                    Button { text: "Abbrechen"; clicked => { root.list-delete-name = ""; } }
+                    Button { text: "Löschen"; primary: true; clicked => { root.delete-list-entry(root.list-kind, root.list-delete-name); root.list-delete-name = ""; } }
+                }
+            }
+        }
+    }
+}

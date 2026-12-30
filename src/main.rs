@@ -5,6 +5,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 mod accounts_extension;
 mod lists_extension;
+mod pivot_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -68,6 +69,7 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     ui.set_expense_text(format_cents(expenses).into());
     accounts_extension::refresh(ui, conn)?;
     lists_extension::refresh(ui, conn)?;
+    pivot_extension::refresh(ui, conn)?;
     Ok(())
 }
 
@@ -165,6 +167,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(e)=>ui.set_list_error(format!("Fehler: {e}").into()),
             },
             Err(e)=>ui.set_list_error(e.into()),
+        }
+    });
+    let weak=ui.as_weak(); let db_pivot=db.clone();
+    ui.on_pivot_refresh(move || {
+        let Some(ui)=weak.upgrade() else {return};
+        if let Err(e)=pivot_extension::refresh(&ui,&db_pivot.borrow()) {
+            ui.set_status_text(format!("Pivot-Fehler: {e}").into());
         }
     });
     ui.run()?;
