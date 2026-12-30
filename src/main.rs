@@ -6,6 +6,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 mod accounts_extension;
 mod lists_extension;
 mod pivot_extension;
+mod chart_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -70,6 +71,7 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     accounts_extension::refresh(ui, conn)?;
     lists_extension::refresh(ui, conn)?;
     pivot_extension::refresh(ui, conn)?;
+    chart_extension::refresh(ui, conn)?;
     Ok(())
 }
 
@@ -169,13 +171,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(e)=>ui.set_list_error(e.into()),
         }
     });
-    let weak=ui.as_weak(); let db_pivot=db.clone();
+
+    // Callback für Pivot-Auswertungen
+    let weak_pivot = ui.as_weak();
+    let db_pivot = db.clone();
+
     ui.on_pivot_refresh(move || {
-        let Some(ui)=weak.upgrade() else {return};
-        if let Err(e)=pivot_extension::refresh(&ui,&db_pivot.borrow()) {
-            ui.set_status_text(format!("Pivot-Fehler: {e}").into());
+        let Some(ui) = weak_pivot.upgrade() else {
+            return;
+        };
+
+        if let Err(e) = pivot_extension::refresh(&ui, &db_pivot.borrow()) {
+            ui.set_status_text(e.to_string().into());
         }
     });
+
+    // Callback für Diagramme
+    let weak_chart = ui.as_weak();
+    let db_chart = db.clone();
+
+    ui.on_chart_refresh(move || {
+        let Some(ui) = weak_chart.upgrade() else {
+            return;
+        };
+
+        if let Err(e) = chart_extension::refresh(&ui, &db_chart.borrow()) {
+            ui.set_status_text(e.to_string().into());
+        }
+    });
+
     ui.run()?;
     Ok(())
 }
