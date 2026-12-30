@@ -1,11 +1,12 @@
 [package]
 name = "haushaltsbuch"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 build = "build.rs"
 
 [dependencies]
 slint = "=1.19.0"
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [build-dependencies]
 slint-build = "=1.19.0"

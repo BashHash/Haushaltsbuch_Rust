@@ -1,28 +1,26 @@
-# Haushaltsbuch 0.1.0 – Rust + Slint
+# Haushaltsbuch 0.2.0: Buchungsverwaltung
 
-Dies ist ein **Oberflächen-Prototyp**, kein vollständiges Haushaltsbuch. Es werden **keine erfundenen Buchungen** angezeigt. Die Kennzahlen sind noch statisch auf 0,00 € gesetzt.
+**Bitte zuerst deinen bisherigen Projektordner sichern.** Diese Version ersetzt die Slint-Oberfläche und die Rust-Hauptdatei. Bestehende JSON-/SQLite-Dateien der Python-Version werden **nicht** automatisch importiert oder überschrieben.
 
-## Windows starten
+## Installation
+1. Den Projektordner entpacken und in VSCodium öffnen.
+2. Im Terminal `cargo run` ausführen.
+3. Cargo kompiliert Slint 1.19.0 und rusqlite. Ein C/C++-Compiler wird für das gebündelte SQLite benötigt.
+4. Die SQLite-Datei wird unter `%LOCALAPPDATA%\HaushaltsbuchRust\haushaltsbuch.db` angelegt.
+5. Das Build-Verzeichnis ist in `.cargo/config.toml` auf `C:/temp/Haushaltsbuch` gesetzt.
 
-1. Rust über https://rustup.rs installieren (aktuelle stabile Version, mindestens Rust 1.95).
-2. Falls erforderlich: Visual Studio Build Tools mit „Desktopentwicklung mit C++“ installieren.
-3. Den entpackten Projektordner in PowerShell öffnen.
-4. `cargo run` ausführen. Beim ersten Mal lädt Cargo die Abhängigkeiten.
-5. Für eine optimierte EXE: `cargo build --release` (Ausgabe unter `target/release/haushaltsbuch.exe`).
+## Funktionen
+- Buchungen hinzufügen, bearbeiten und löschen (Löschen mit Sicherheitsabfrage).
+- Datum als TT.MM.JJJJ; Betrag als Euro-Wert mit maximal zwei Nachkommastellen.
+- Kategorien aus dem bisherigen Haushaltsbuch, Standardkonto Girokonto, PayPal und Regelmäßig.
+- Suche nach Kategorie, Beschreibung, Konto und ISO-Datum.
+- Persistenz in SQLite, Anzeige der Summen in der Übersicht.
+- Hell-/Dunkelmodus.
 
-## Bereits bedienbar
-
-- Navigation zwischen Dashboard, Buchungen, Auswertungen, Konten und Einstellungen.
-- Umschalten des Farbschemas (Grundfläche und Überschriften; Karten sind vorerst hell).
-- Suchfeld als UI-Element (noch ohne Datenfilter).
-
-## Noch nicht implementiert
-
-- Buchungen, Berechnungen, Diagramme, SQLite/JSON, Fernet-Kompatibilität, Import/Export, Sicherungen.
-- Android-Build. Die Architektur kann später dafür erweitert werden.
-
-## Technischer Hinweis
-
-Die Anwendung verwendet Slint 1.19.0. Ein vollständiger Cargo-Build wurde in der Erstellungsumgebung nicht ausgeführt; bitte beim ersten Start kompilieren. Rückmeldungen zu Compilerfehlern können wir gezielt beheben.
-
-Dokumentation: https://docs.slint.dev/
+## Grenzen / nächste Schritte
+- Die Datenbank ist **unverschlüsselt**; bitte keine sensiblen Echtdaten ohne entsprechende Schutzmaßnahmen verwenden.
+- Noch keine Kontoverwaltung, Anfangssalden, Diagramme, Pivot-Auswertungen, Import/Export, Backup oder Fernet-Kompatibilität.
+- Vor produktiver Verwendung unbedingt Sicherungskopien anlegen.
+- Die Dashboard-Summen beziehen sich auf **alle** gespeicherten Buchungen, ohne Anfangsbestände.
+- Keine Übernahme der alten Python-Datenbank. Für eine Migration benötigen wir eine separate Importfunktion.
+- Ein vollständiger Cargo-/Slint-Build konnte in der Erstellungsumgebung nicht ausgeführt werden.

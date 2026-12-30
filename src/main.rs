@@ -1,8 +1,120 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use rusqlite::{params, Connection};
+use slint::{ModelRc, SharedString, VecModel};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 slint::include_modules!();
 
-fn main() -> Result<(), slint::PlatformError> {
-    let app = MainWindow::new()?;
-    app.run()
+fn database_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("HaushaltsbuchRust").join("haushaltsbuch.db")
+}
+
+fn parse_date(s: &str) -> Result<String, String> {
+    let s = s.trim();
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len() != 3 { return Err("Datum bitte als TT.MM.JJJJ eingeben.".into()); }
+    let (d, m, y) = (parts[0].parse::<u32>(), parts[1].parse::<u32>(), parts[2].parse::<i32>());
+    if let (Ok(d), Ok(m), Ok(y)) = (d,m,y) {
+        if (1..=12).contains(&m) && (1900..=2200).contains(&y) {
+            let max = match m { 2 if y%400==0 || (y%4==0 && y%100!=0) => 29, 2 => 28, 4|6|9|11 => 30, _ => 31 };
+            if (1..=max).contains(&d) { return Ok(format!("{y:04}-{m:02}-{d:02}")); }
+        }
+    }
+    Err("Ungültiges Datum.".into())
+}
+fn display_date(s: &str) -> String {
+    let v: Vec<&str> = s.split('-').collect();
+    if v.len()==3 { format!("{}.{}.{}",v[2],v[1],v[0]) } else { s.into() }
+}
+fn parse_cents(s: &str) -> Result<i64, String> {
+    let s = s.trim().replace(' ', "").replace('€', "");
+    let s = if s.contains(',') { s.replace('.', "").replace(',', ".") } else { s };
+    let negative = s.starts_with('-');
+    let s = s.trim_start_matches(['-','+']);
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len()>2 || parts[0].is_empty() || !parts[0].chars().all(|c| c.is_ascii_digit()) { return Err("Betrag bitte als Zahl eingeben, z. B. -12,50.".into()); }
+    let euros = parts[0].parse::<i64>().map_err(|_| "Betrag zu groß.")?;
+    let cents = if parts.len()==2 { let frac=parts[1]; if frac.is_empty() || frac.len()>2 || !frac.chars().all(|c|c.is_ascii_digit()) { return Err("Maximal zwei Nachkommastellen erlaubt.".into()); } format!("{frac:0<2}").parse::<i64>().map_err(|_| "Ungültiger Betrag.")? } else { 0 };
+    let sum = euros.checked_mul(100).and_then(|n| n.checked_add(cents)).ok_or("Betrag zu groß.")?;
+    Ok(if negative { -sum } else { sum })
+}
+fn format_cents(c: i64) -> String {
+    let abs = (c as i128).abs();
+    let euros = (abs/100).to_string();
+    let mut grouped = String::new();
+    for (i,ch) in euros.chars().enumerate() { if i>0 && (euros.len()-i)%3==0 { grouped.push('.'); } grouped.push(ch); }
+    format!("{}{grouped},{:02} €", if c<0 {"-"} else {""}, abs%100)
+}
+
+fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
+    let search = ui.get_search_text().to_string().to_lowercase();
+    let mut stmt = conn.prepare("SELECT id, datum, kategorie, beschreibung, konto, betrag_cent, paypal, regelmaessig FROM bookings ORDER BY datum DESC, id DESC")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?)))?;
+    let mut items=Vec::new();
+    for row in rows {
+        let (id,date,cat,desc,acc,cents,paypal,regular)=row?;
+        if !search.is_empty() && !format!("{cat} {desc} {acc} {date}").to_lowercase().contains(&search) {continue;}
+        items.push(BookingRow { id: id as i32, date: display_date(&date).into(), category: cat.into(), description: desc.into(), account: acc.into(), amount: format_cents(cents).into(), paypal: paypal!=0, regular: regular!=0 });
+    }
+    ui.set_bookings(ModelRc::new(VecModel::from(items)));
+    let (income,expenses):(i64,i64)=conn.query_row("SELECT COALESCE(SUM(CASE WHEN betrag_cent > 0 THEN betrag_cent ELSE 0 END),0), COALESCE(SUM(CASE WHEN betrag_cent < 0 THEN -betrag_cent ELSE 0 END),0) FROM bookings",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    ui.set_income_text(format_cents(income).into());
+    ui.set_expense_text(format_cents(expenses).into());
+    ui.set_balance_text(format_cents(income-expenses).into());
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = database_path();
+    std::fs::create_dir_all(path.parent().ok_or("Ungültiger Datenbankpfad")?)?;
+    let conn = Connection::open(&path)?;
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, datum TEXT NOT NULL, kategorie TEXT NOT NULL, beschreibung TEXT NOT NULL, konto TEXT NOT NULL, betrag_cent INTEGER NOT NULL, paypal INTEGER NOT NULL, regelmaessig INTEGER NOT NULL);")?;
+    let db=Rc::new(RefCell::new(conn));
+    let ui=MainWindow::new()?;
+    ui.set_status_text(format!("Datenbank: {}",path.display()).into());
+    load(&ui,&db.borrow())?;
+
+    let weak=ui.as_weak(); let db_save=db.clone();
+    ui.on_save_booking(move |date:SharedString,cat:SharedString,desc:SharedString,acc:SharedString,amount:SharedString,paypal,regular,id| {
+        let Some(ui)=weak.upgrade() else {return};
+        let result=(|| -> Result<(),String> {
+            let date=parse_date(&date)?;
+            let cents=parse_cents(&amount)?;
+            if cat.trim().is_empty() || acc.trim().is_empty() {return Err("Kategorie und Konto dürfen nicht leer sein.".into());}
+            if desc.len()>120 || acc.len()>120 {return Err("Text zu lang (max. 120 Zeichen).".into());}
+            let conn=db_save.borrow();
+            if id<0 { conn.execute("INSERT INTO bookings (datum,kategorie,beschreibung,konto,betrag_cent,paypal,regelmaessig) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![date,cat.as_str(),desc.as_str(),acc.as_str(),cents,paypal as i32,regular as i32]).map_err(|e|e.to_string())?; }
+            else {conn.execute("UPDATE bookings SET datum=?1,kategorie=?2,beschreibung=?3,konto=?4,betrag_cent=?5,paypal=?6,regelmaessig=?7 WHERE id=?8",params![date,cat.as_str(),desc.as_str(),acc.as_str(),cents,paypal as i32,regular as i32,id]).map_err(|e|e.to_string())?;}
+            load(&ui,&conn).map_err(|e|e.to_string())?;
+            Ok(())
+        })();
+        match result { Ok(())=>{ui.set_form_open(false);ui.set_status_text("Buchung gespeichert.".into());},Err(e)=>ui.set_status_text(format!("Fehler: {e}").into()) }
+    });
+    let weak=ui.as_weak();let db_del=db.clone();
+    ui.on_delete_booking(move |id| {
+        let Some(ui)=weak.upgrade() else{return};
+        let conn=db_del.borrow();
+        match conn.execute("DELETE FROM bookings WHERE id=?1",params![id]) {
+            Ok(_)=>match load(&ui,&conn) {Ok(())=>ui.set_status_text("Buchung gelöscht.".into()),Err(e)=>ui.set_status_text(format!("Fehler: {e}").into())},
+            Err(e)=>ui.set_status_text(format!("Fehler: {e}").into()),
+        }
+    });
+    let weak=ui.as_weak();let db_filter=db.clone();
+    ui.on_refresh_bookings(move |_| {
+        let Some(ui)=weak.upgrade() else{return};
+        if let Err(e)=load(&ui,&db_filter.borrow()){ui.set_status_text(format!("Fehler: {e}").into());}
+    });
+    ui.run()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn money_roundtrip() { assert_eq!(parse_cents("-1.234,50").unwrap(),-123450); assert_eq!(format_cents(-123450),"-1.234,50 €"); }
+    #[test] fn dates() { assert!(parse_date("29.02.2024").is_ok()); assert!(parse_date("29.02.2025").is_err()); }
 }
