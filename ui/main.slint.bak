@@ -1,0 +1,586 @@
+import { 
+    Button, 
+    LineEdit, 
+    CheckBox, 
+    ComboBox, 
+    Palette, 
+    ScrollView 
+    } from "std-widgets.slint";
+
+export struct BookingRow {
+    id: int,
+    date: string,
+    category: string,
+    description: string,
+    account: string,
+    amount: string,
+    paypal: bool,
+    regular: bool,
+    }
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback selected;
+    height: 46px;
+    background: root.active ? #31557d : #142c49;
+    border-radius: 9px;
+    Text { 
+        text: root.label; 
+        color: #f8fafc; 
+        x: 15px; 
+        height: parent.height; 
+        vertical-alignment: center; 
+        font-size: 16px; 
+        }
+    TouchArea { 
+        clicked => { 
+            root.selected(); 
+            } 
+        }
+    }
+
+component MetricCard inherits Rectangle {
+    in property <string> caption;
+    in property <string> amount;
+    in property <color> accent;
+    in property <bool> dark;
+    background: dark ? #334155 : #ffffff;
+    border-radius: 15px;
+    min-height: 112px;
+    VerticalLayout { 
+        padding: 18px; 
+        spacing: 10px;
+        Text { 
+            text: root.caption; 
+            color: root.dark ? #cbd5e1 : #64748b; 
+            font-size: 14px; 
+            }
+        Text { 
+            text: root.amount; 
+            color: root.accent; 
+            font-size: 26px; 
+            font-weight: 700; }
+        }
+    }
+
+export component MainWindow inherits Window {
+    title: "Haushaltsbuch 0.2.0";
+    preferred-width: 1250px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 620px;
+    background: #f4f7fb;
+    in-out property <int> page: 0;
+    in-out property <bool> dark-mode: false;
+    in-out property <string> search-text: "";
+    in-out property <string> status-text: "Bereit";
+    in-out property <string> balance-text: "0,00 €";
+    in-out property <string> income-text: "0,00 €";
+    in-out property <string> expense-text: "0,00 €";
+    in-out property <[BookingRow]> bookings;
+    in-out property <int> selected-id: -1;
+    in-out property <bool> form-open: false;
+    in-out property <int> pending-delete-id: -1;
+    in-out property <string> form-date: "";
+    in-out property <string> form-category: "Einkaufen";
+    in-out property <string> form-description: "";
+    in-out property <string> form-account: "Girokonto";
+    in-out property <string> form-amount: "";
+    in-out property <bool> form-paypal: false;
+    in-out property <bool> form-regular: false;
+    in-out property <int> editing-id: -1;
+    callback save-booking(string, string, string, string, string, bool, bool, int);
+    callback delete-booking(int);
+    callback refresh-bookings(string);
+
+    function update-theme() {
+        Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => { root.update-theme(); }
+
+    HorizontalLayout { 
+        spacing: 0px;
+        Rectangle { 
+            width: 235px; 
+            background: #142c49;
+            VerticalLayout { 
+                padding: 20px; 
+                spacing: 12px;
+                Text { 
+                    text: "HAUSHALTSBUCH"; 
+                    color: white; 
+                    font-weight: 700; 
+                    font-size: 19px; 
+                    height: 54px; 
+                    }
+                Text { 
+                    text: "FINANZEN IM BLICK"; 
+                    color: #9db3cc; 
+                    font-size: 11px; 
+                    height: 25px; 
+                    }
+                NavItem { 
+                    label: "Dashboard"; 
+                    active: root.page == 0; 
+                    selected => { root.page = 0; } 
+                    }
+                NavItem { 
+                    label: "Buchungen"; 
+                    active: root.page == 1; 
+                    selected => { root.page = 1; } 
+                    }
+                NavItem { 
+                    label: "Auswertungen"; 
+                    active: root.page == 2; 
+                    selected => { root.page = 2; } 
+                    }
+                NavItem { 
+                    label: "Konten"; 
+                    active: root.page == 3; 
+                    selected => { root.page = 3; } 
+                    }
+                NavItem { 
+                    label: "Einstellungen"; 
+                    active: root.page == 4; 
+                    selected => { root.page = 4; } 
+                    }
+                Rectangle { 
+                    vertical-stretch: 1; 
+                    background: transparent; 
+                    }
+                Text { 
+                    text: "Version 0.2.0"; 
+                    color: #9db3cc; 
+                    font-size: 12px; 
+                    }
+                }
+            }
+        Rectangle { 
+            background: root.dark-mode ? #1e293b : #f4f7fb; 
+            horizontal-stretch: 1;
+            VerticalLayout { 
+                padding: 24px; 
+                spacing: 16px;
+                HorizontalLayout { 
+                    spacing: 12px;
+                    Text { 
+                        text: root.page == 0 ? "Dashboard" : root.page == 1 ? "Buchungen" : root.page == 2 ? "Auswertungen" : root.page == 3 ? "Konten" : "Einstellungen";
+                        color: root.dark-mode ? #f8fafc : #152b48; 
+                        font-size: 29px; 
+                        font-weight: 700; 
+                        horizontal-stretch: 1; 
+                        }
+                    Button { 
+                        text: root.dark-mode ? "Heller Modus" : "Dunkler Modus"; 
+                        primary: true;
+                        clicked => { root.dark-mode = !root.dark-mode; root.update-theme(); } 
+                        }
+                    }
+                if root.page == 0 : VerticalLayout { 
+                    spacing: 18px;
+                    Text { 
+                        text: "Deine Finanzübersicht"; 
+                        color: root.dark-mode ? #cbd5e1 : #64748b; 
+                        font-size: 16px; 
+                        }
+                    HorizontalLayout { 
+                        spacing: 14px;
+                        MetricCard { 
+                            caption: "Gesamtsaldo"; 
+                            amount: root.balance-text; 
+                            accent: root.dark-mode ? #93c5fd : #17365c; 
+                            dark: root.dark-mode; 
+                            }
+                        MetricCard { 
+                            caption: "Einnahmen gesamt"; 
+                            amount: root.income-text; 
+                            accent: #22c55e; 
+                            dark: root.dark-mode; 
+                            }
+                        MetricCard { 
+                            caption: "Ausgaben gesamt"; 
+                            amount: root.expense-text; 
+                            accent: #ef4444; 
+                            dark: root.dark-mode; 
+                            }
+                        }
+                    Rectangle { 
+                        background: root.dark-mode ? #334155 : white; 
+                        border-radius: 15px; 
+                        vertical-stretch: 1;
+                        VerticalLayout { 
+                            padding: 22px; 
+                            spacing: 14px;
+                            Text { 
+                                text: "Buchungsübersicht"; 
+                                font-size: 20px; 
+                                font-weight: 700; 
+                                color: root.dark-mode ? white : #152b48; 
+                                }
+                            Text { 
+                                text: "Deine Daten werden lokal in SQLite gespeichert. Buchungen verwaltest du über den Menüpunkt Buchungen.";
+                                color: root.dark-mode ? #cbd5e1 : #64748b; 
+                                wrap: word-wrap; 
+                                }
+                            Rectangle { 
+                                background: root.dark-mode ? #273449 : #f8fafc; 
+                                vertical-stretch: 1; 
+                                border-radius: 12px;
+                                Text { 
+                                    text: "Diagramme folgen in einem späteren Schritt"; 
+                                    color: root.dark-mode ? #cbd5e1 : #94a3b8;
+                                    horizontal-alignment: center; 
+                                    vertical-alignment: center; 
+                                    }
+                                }
+                            }
+                        }
+                    }
+                if root.page == 1 : VerticalLayout { 
+                    spacing: 12px;
+                    HorizontalLayout { 
+                        spacing: 12px;
+                        LineEdit { 
+                            placeholder-text: "Beschreibung, Kategorie oder Konto suchen"; 
+                            text <=> root.search-text;
+                            horizontal-stretch: 1; 
+                            edited(t) => { root.refresh-bookings(t); } 
+                            }
+                        Button { 
+                            text: "+ Neue Buchung"; 
+                            primary: true;
+                            clicked => { 
+                                root.editing-id = -1; 
+                                root.form-date = ""; 
+                                root.form-category = "Einkaufen";
+                                root.form-description = ""; 
+                                root.form-account = "Girokonto"; 
+                                root.form-amount = "";
+                                root.form-paypal = false; 
+                                root.form-regular = false; 
+                                root.form-open = true; } 
+                                }
+                        }
+                    Rectangle { 
+                        background: root.dark-mode ? #334155 : white; 
+                        border-radius: 14px; 
+                        vertical-stretch: 1;
+                        VerticalLayout { 
+                            padding: 14px; 
+                            spacing: 10px;
+                            HorizontalLayout { 
+                                spacing: 12px;
+                                Text { 
+                                    text: "Datum"; 
+                                    min-width: 105px; 
+                                    color: root.dark-mode ? white : #475569; 
+                                    font-weight: 700; 
+                                    }
+                                Text { 
+                                    text: "Kategorie / Beschreibung"; 
+                                    horizontal-stretch: 1; 
+                                    color: root.dark-mode ? white : #475569; 
+                                    font-weight: 700; 
+                                    }
+                                Text { 
+                                    text: "Konto"; 
+                                    min-width: 115px; 
+                                    color: root.dark-mode ? white : #475569; 
+                                    font-weight: 700; 
+                                    }
+                                Text { 
+                                    text: "Betrag"; 
+                                    min-width: 110px; 
+                                    color: root.dark-mode ? white : #475569; 
+                                    font-weight: 700; 
+                                    }
+                                Rectangle { 
+                                    width: 140px; 
+                                    background: transparent; 
+                                    }
+                                }
+                            Rectangle { 
+                                height: 1px; 
+                                background: root.dark-mode ? #475569 : #e2e8f0; 
+                                }
+                            ScrollView { 
+                                vertical-stretch: 1;
+                                VerticalLayout { 
+                                    spacing: 5px;
+                                    for b in root.bookings : Rectangle { 
+                                        height: 52px; 
+                                        border-radius: 7px;
+                                        background: root.selected-id == b.id ? (root.dark-mode ? #31557d : #dbeafe) : (root.dark-mode ? #273449 : #f8fafc);
+                                        HorizontalLayout { 
+                                            padding: 7px; 
+                                            spacing: 12px;
+                                            Text { 
+                                                text: b.date; 
+                                                min-width: 105px; 
+                                                vertical-alignment: center; 
+                                                color: root.dark-mode ? white : #334155; 
+                                                }
+                                            VerticalLayout { 
+                                                horizontal-stretch: 1; 
+                                                spacing: 2px;
+                                                Text { 
+                                                    text: b.category; 
+                                                    color: root.dark-mode ? white : #152b48; 
+                                                    font-weight: 700; 
+                                                    }
+                                                Text { 
+                                                    text: b.description; 
+                                                    color: root.dark-mode ? #cbd5e1 : #64748b; 
+                                                    font-size: 12px; 
+                                                    }
+                                                }
+                                            Text { 
+                                                text: b.account; 
+                                                min-width: 115px; 
+                                                vertical-alignment: center; 
+                                                color: root.dark-mode ? white : #334155; 
+                                                }
+                                            Text { 
+                                                text: b.amount; 
+                                                min-width: 110px; 
+                                                vertical-alignment: center;
+                                                color: root.dark-mode ? #e2e8f0 : #334155; 
+                                                }
+                                            Button { 
+                                                text: "Bearbeiten"; 
+                                                clicked => { 
+                                                    root.selected-id = b.id; 
+                                                    root.editing-id = b.id;
+                                                    root.form-date = b.date; 
+                                                    root.form-category = b.category; 
+                                                    root.form-description = b.description;
+                                                    root.form-account = b.account; 
+                                                    root.form-amount = b.amount;
+                                                    root.form-paypal = b.paypal; 
+                                                    root.form-regular = b.regular; 
+                                                    root.form-open = true; 
+                                                    } 
+                                                }
+                                            Button { 
+                                                text: "Löschen"; 
+                                                clicked => { root.pending-delete-id = b.id; } 
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    Text { 
+                        text: root.status-text; 
+                        color: root.dark-mode ? #cbd5e1 : #64748b; 
+                        font-size: 12px; 
+                        }
+                    }
+                if root.page == 2 : Rectangle { 
+                    background: root.dark-mode ? #334155 : white; 
+                    border-radius: 14px; 
+                    vertical-stretch: 1;
+                    Text { 
+                        text: "Detaillierte Auswertungen folgen."; 
+                        color: root.dark-mode ? white : #64748b; 
+                        horizontal-alignment: center; 
+                        vertical-alignment: center; 
+                        }
+                    }
+                if root.page == 3 : Rectangle { 
+                    background: root.dark-mode ? #334155 : white; 
+                    border-radius: 14px; 
+                    vertical-stretch: 1;
+                    Text { 
+                        text: "Kontenverwaltung folgt. Standardkonto: Girokonto."; 
+                        color: root.dark-mode ? white : #64748b; 
+                        horizontal-alignment: center; 
+                        vertical-alignment: center; 
+                        }
+                    }
+                if root.page == 4 : Rectangle { 
+                    background: root.dark-mode ? #334155 : white; 
+                    border-radius: 14px; 
+                    vertical-stretch: 1;
+                    VerticalLayout { 
+                        padding: 22px; 
+                        spacing: 16px;
+                        Text { 
+                            text: "Darstellung"; 
+                            font-size: 20px; 
+                            font-weight: 700; 
+                            color: root.dark-mode ? white : #152b48; 
+                            }
+                        Button { 
+                            text: root.dark-mode ? "Hellen Modus aktivieren" : "Dunklen Modus aktivieren"; 
+                            primary: true;
+                            clicked => { 
+                                root.dark-mode = !root.dark-mode; 
+                                root.update-theme(); 
+                                } 
+                            }
+                        Text { 
+                            text: "SQLite-Datenbank: haushaltsbuch.db im lokalen Benutzerverzeichnis.";
+                            color: root.dark-mode ? #cbd5e1 : #64748b; 
+                            }
+                        Rectangle { 
+                            vertical-stretch: 1; 
+                            background: transparent; 
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    if root.form-open : Rectangle {
+        background: #00000088;
+        Rectangle { 
+            width: 550px; 
+            height: 555px; 
+            x: (parent.width - self.width)/2; 
+            y: (parent.height - self.height)/2;
+            background: root.dark-mode ? #334155 : white; 
+            border-radius: 18px;
+            VerticalLayout { 
+                padding: 25px; 
+                spacing: 10px;
+                Text { 
+                    text: root.editing-id < 0 ? "Neue Buchung" : "Buchung bearbeiten";
+                    font-size: 23px; 
+                    font-weight: 700; 
+                    color: root.dark-mode ? white : #152b48; 
+                    }
+                Text { 
+                    text: "Datum (TT.MM.JJJJ)"; 
+                    color: root.dark-mode ? white : #334155; 
+                    }
+                LineEdit { 
+                    text <=> root.form-date; 
+                    placeholder-text: "z. B. 29.12.2026"; 
+                    }
+                Text { 
+                    text: "Kategorie"; 
+                    color: root.dark-mode ? white : #334155; 
+                    }
+                ComboBox { 
+                    model: ["Abhebung", "Auto", "Bank", "Darlehen", "Dienstleistung", "Einkaufen", "Gehalt", "Internetshop", "Medien", "Mitgliedsbeitrag", "Spende", "Telefon", "Urlaub", "Versicherung", "Wohnen", "Sonstiges"];
+                    current-value <=> root.form-category; 
+                    }
+                Text { 
+                    text: "Beschreibung"; 
+                    color: root.dark-mode ? white : #334155; 
+                    }
+                LineEdit { 
+                    text <=> root.form-description; 
+                    placeholder-text: "Beschreibung"; 
+                    }
+                HorizontalLayout { 
+                    spacing: 12px;
+                    VerticalLayout { 
+                        spacing: 4px; 
+                        Text { 
+                            text: "Konto"; 
+                            color: root.dark-mode ? white : #334155; 
+                            }
+                        LineEdit { 
+                            text <=> root.form-account; 
+                            } 
+                        }
+                    VerticalLayout { 
+                        spacing: 4px; 
+                        Text { 
+                            text: "Betrag in € (+/-)"; 
+                            color: root.dark-mode ? white : #334155; 
+                            }
+                        LineEdit { 
+                            text <=> root.form-amount; 
+                            placeholder-text: "-12,50"; 
+                            } 
+                        }
+                    }
+                HorizontalLayout { 
+                    spacing: 20px;
+                    CheckBox { 
+                        text: "PayPal"; 
+                        checked <=> root.form-paypal; 
+                        }
+                    CheckBox { 
+                        text: "Regelmäßig"; 
+                        checked <=> root.form-regular; 
+                        }
+                    }
+                Text { 
+                    text: root.status-text; 
+                    color: root.dark-mode ? #fca5a5 : #b91c1c; 
+                    font-size: 12px; 
+                    }
+                Rectangle { 
+                    vertical-stretch: 1; 
+                    background: transparent; 
+                    }
+                HorizontalLayout { 
+                    spacing: 12px;
+                    Rectangle { 
+                        horizontal-stretch: 1; 
+                        background: transparent; 
+                        }
+                    Button { 
+                        text: "Abbrechen"; 
+                        clicked => { root.form-open = false; } 
+                        }
+                    Button { 
+                        text: "Speichern"; 
+                        primary: true; 
+                        clicked => {
+                            root.save-booking(root.form-date, root.form-category, root.form-description,
+                                root.form-account, root.form-amount, root.form-paypal, root.form-regular, root.editing-id);
+                            } 
+                        }
+                    }
+                }
+            }
+        }
+    if root.pending-delete-id >= 0 : Rectangle {
+        background: #00000088;
+        Rectangle { 
+            width: 420px; 
+            height: 180px; 
+            x: (parent.width - self.width) / 2; 
+            y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; 
+            border-radius: 16px;
+            VerticalLayout { 
+                padding: 22px; 
+                spacing: 20px;
+                Text { 
+                    text: "Buchung wirklich löschen?"; 
+                    color: root.dark-mode ? white : #152b48; 
+                    font-size: 20px; 
+                    font-weight: 700; 
+                    }
+                Text { 
+                    text: "Dieser Vorgang kann nicht rückgängig gemacht werden."; 
+                    color: root.dark-mode ? #cbd5e1 : #64748b; 
+                    }
+                HorizontalLayout { 
+                    spacing: 12px;
+                    Button { 
+                        text: "Abbrechen"; 
+                        clicked => { root.pending-delete-id = -1; } 
+                        }
+                    Button { 
+                        text: "Löschen"; 
+                        primary: true; 
+                        clicked => {
+                            root.delete-booking(root.pending-delete-id);
+                            root.pending-delete-id = -1;
+                            } 
+                        }
+                    }
+                }
+            }
+        }
+
+    }

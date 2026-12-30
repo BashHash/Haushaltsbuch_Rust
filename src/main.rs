@@ -3,6 +3,7 @@ use rusqlite::{params, Connection};
 use slint::{ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
+mod accounts_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -64,15 +65,16 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     let (income,expenses):(i64,i64)=conn.query_row("SELECT COALESCE(SUM(CASE WHEN betrag_cent > 0 THEN betrag_cent ELSE 0 END),0), COALESCE(SUM(CASE WHEN betrag_cent < 0 THEN -betrag_cent ELSE 0 END),0) FROM bookings",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
     ui.set_income_text(format_cents(income).into());
     ui.set_expense_text(format_cents(expenses).into());
-    ui.set_balance_text(format_cents(income-expenses).into());
+    accounts_extension::refresh(ui, conn)?;
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = database_path();
     std::fs::create_dir_all(path.parent().ok_or("Ungültiger Datenbankpfad")?)?;
-    let conn = Connection::open(&path)?;
+    let mut conn = Connection::open(&path)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, datum TEXT NOT NULL, kategorie TEXT NOT NULL, beschreibung TEXT NOT NULL, konto TEXT NOT NULL, betrag_cent INTEGER NOT NULL, paypal INTEGER NOT NULL, regelmaessig INTEGER NOT NULL);")?;
+    accounts_extension::migrate(&mut conn)?;
     let db=Rc::new(RefCell::new(conn));
     let ui=MainWindow::new()?;
     ui.set_status_text(format!("Datenbank: {}",path.display()).into());
@@ -87,6 +89,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if cat.trim().is_empty() || acc.trim().is_empty() {return Err("Kategorie und Konto dürfen nicht leer sein.".into());}
             if desc.len()>120 || acc.len()>120 {return Err("Text zu lang (max. 120 Zeichen).".into());}
             let conn=db_save.borrow();
+            if !accounts_extension::exists(&conn, acc.as_str()).map_err(|e|e.to_string())? {
+                return Err("Bitte ein vorhandenes Konto auswählen.".into());
+            }
             if id<0 { conn.execute("INSERT INTO bookings (datum,kategorie,beschreibung,konto,betrag_cent,paypal,regelmaessig) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![date,cat.as_str(),desc.as_str(),acc.as_str(),cents,paypal as i32,regular as i32]).map_err(|e|e.to_string())?; }
             else {conn.execute("UPDATE bookings SET datum=?1,kategorie=?2,beschreibung=?3,konto=?4,betrag_cent=?5,paypal=?6,regelmaessig=?7 WHERE id=?8",params![date,cat.as_str(),desc.as_str(),acc.as_str(),cents,paypal as i32,regular as i32,id]).map_err(|e|e.to_string())?;}
             load(&ui,&conn).map_err(|e|e.to_string())?;
@@ -107,6 +112,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_refresh_bookings(move |_| {
         let Some(ui)=weak.upgrade() else{return};
         if let Err(e)=load(&ui,&db_filter.borrow()){ui.set_status_text(format!("Fehler: {e}").into());}
+    });
+    let weak=ui.as_weak(); let db_acc=db.clone();
+    ui.on_save_account(move |old,name,opening| {
+        let Some(ui)=weak.upgrade() else {return};
+        let result=accounts_extension::save(&mut db_acc.borrow_mut(),old.as_str(),name.as_str(),opening.as_str());
+        match result {
+            Ok(())=>match load(&ui,&db_acc.borrow()) {
+                Ok(())=>{ui.set_account_form_open(false);ui.set_account_error("".into());ui.set_status_text("Konto gespeichert.".into());},
+                Err(e)=>ui.set_account_error(format!("Fehler: {e}").into())
+            },
+            Err(e)=>ui.set_account_error(e.into())
+        }
+    });
+    let weak=ui.as_weak(); let db_remove=db.clone();
+    ui.on_remove_account(move |name| {
+        let Some(ui)=weak.upgrade() else {return};
+        let conn=db_remove.borrow();
+        match accounts_extension::delete(&conn,name.as_str()) {
+            Ok(())=>match load(&ui,&conn) {
+                Ok(())=>ui.set_account_error("Konto gelöscht.".into()),
+                Err(e)=>ui.set_account_error(format!("Fehler: {e}").into())
+            },
+            Err(e)=>ui.set_account_error(e.into())
+        }
     });
     ui.run()?;
     Ok(())
