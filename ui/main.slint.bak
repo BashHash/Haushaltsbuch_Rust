@@ -64,6 +64,8 @@ component MetricCard inherits Rectangle {
         }
     }
 
+export struct AccountRow { name: string, opening: string, balance: string, }
+
 export component MainWindow inherits Window {
     title: "Haushaltsbuch 0.2.0";
     preferred-width: 1250px;
@@ -90,6 +92,16 @@ export component MainWindow inherits Window {
     in-out property <bool> form-paypal: false;
     in-out property <bool> form-regular: false;
     in-out property <int> editing-id: -1;
+    in-out property <[AccountRow]> accounts;
+    in-out property <[string]> account-names;
+    in-out property <bool> account-form-open: false;
+    in-out property <string> account-edit-old: "";
+    in-out property <string> account-edit-name: "";
+    in-out property <string> account-edit-opening: "0,00";
+    in-out property <string> account-error: "";
+    in-out property <string> delete-account-name: "";
+    callback save-account(string, string, string);
+    callback remove-account(string);
     callback save-booking(string, string, string, string, string, bool, bool, int);
     callback delete-booking(int);
     callback refresh-bookings(string);
@@ -389,17 +401,43 @@ export component MainWindow inherits Window {
                         vertical-alignment: center; 
                         }
                     }
-                if root.page == 3 : Rectangle { 
-                    background: root.dark-mode ? #334155 : white; 
-                    border-radius: 14px; 
-                    vertical-stretch: 1;
-                    Text { 
-                        text: "Kontenverwaltung folgt. Standardkonto: Girokonto."; 
-                        color: root.dark-mode ? white : #64748b; 
-                        horizontal-alignment: center; 
-                        vertical-alignment: center; 
+                if root.page == 3 : VerticalLayout { spacing: 12px;
+                    HorizontalLayout { spacing: 12px;
+                        Text { text: "Konten und Anfangsbestände"; color: root.dark-mode ? white : #334155; horizontal-stretch: 1; font-size: 17px; }
+                        Button { text: "+ Konto anlegen"; primary: true; clicked => {
+                            root.account-edit-old = ""; root.account-edit-name = "";
+                            root.account-edit-opening = "0,00"; root.account-error = ""; root.account-form-open = true;
+                        } }
+                    }
+                    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; vertical-stretch: 1;
+                        VerticalLayout { padding: 16px; spacing: 12px;
+                            HorizontalLayout { spacing: 12px;
+                                Text { text: "Konto"; horizontal-stretch: 1; color: root.dark-mode ? white : #334155; font-weight: 700; }
+                                Text { text: "Anfangsbestand"; min-width: 125px; color: root.dark-mode ? white : #334155; font-weight: 700; }
+                                Text { text: "Kontostand"; min-width: 125px; color: root.dark-mode ? white : #334155; font-weight: 700; }
+                                Rectangle { width: 160px; background: transparent; }
+                            }
+                            ScrollView { vertical-stretch: 1;
+                                VerticalLayout { spacing: 6px;
+                                    for a in root.accounts : Rectangle { height: 50px; border-radius: 8px;
+                                        background: root.dark-mode ? #273449 : #f8fafc;
+                                        HorizontalLayout { padding: 6px; spacing: 12px;
+                                            Text { text: a.name; horizontal-stretch: 1; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
+                                            Text { text: a.opening; min-width: 125px; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
+                                            Text { text: a.balance; min-width: 125px; vertical-alignment: center; color: root.dark-mode ? white : #334155; }
+                                            Button { text: "Bearbeiten"; clicked => {
+                                                root.account-edit-old = a.name; root.account-edit-name = a.name;
+                                                root.account-edit-opening = a.opening; root.account-error = ""; root.account-form-open = true;
+                                            } }
+                                            Button { text: "Löschen"; clicked => { root.delete-account-name = a.name; } }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                    Text { text: root.account-error; color: #ef4444; font-size: 13px; }
+                }
                 if root.page == 4 : Rectangle { 
                     background: root.dark-mode ? #334155 : white; 
                     border-radius: 14px; 
@@ -484,9 +522,7 @@ export component MainWindow inherits Window {
                             text: "Konto"; 
                             color: root.dark-mode ? white : #334155; 
                             }
-                        LineEdit { 
-                            text <=> root.form-account; 
-                            } 
+                        ComboBox { model: root.account-names; current-value <=> root.form-account; } 
                         }
                     VerticalLayout { 
                         spacing: 4px; 
@@ -583,4 +619,41 @@ export component MainWindow inherits Window {
             }
         }
 
+
+    if root.account-form-open : Rectangle { background: #00000088;
+        Rectangle { width: 500px; height: 300px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 22px; spacing: 12px;
+                Text { text: root.account-edit-old == "" ? "Neues Konto" : "Konto bearbeiten";
+                    color: root.dark-mode ? white : #152b48; font-size: 22px; font-weight: 700; }
+                Text { text: "Kontoname"; color: root.dark-mode ? white : #334155; }
+                LineEdit { text <=> root.account-edit-name; }
+                Text { text: "Anfangsbestand (€)"; color: root.dark-mode ? white : #334155; }
+                LineEdit { text <=> root.account-edit-opening; }
+                Text { text: root.account-error; color: #ef4444; font-size: 12px; }
+                HorizontalLayout { spacing: 12px;
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    Button { text: "Abbrechen"; clicked => { root.account-form-open = false; } }
+                    Button { text: "Speichern"; primary: true; clicked => {
+                        root.save-account(root.account-edit-old, root.account-edit-name, root.account-edit-opening);
+                    } }
+                }
+            }
+        }
+    }
+    if root.delete-account-name != "" : Rectangle { background: #00000088;
+        Rectangle { width: 470px; height: 185px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 20px; spacing: 18px;
+                Text { text: "Konto wirklich löschen?"; color: root.dark-mode ? white : #152b48; font-size: 20px; font-weight: 700; }
+                Text { text: "Konten mit Buchungen können nicht gelöscht werden."; color: root.dark-mode ? #cbd5e1 : #64748b; }
+                HorizontalLayout { spacing: 12px;
+                    Button { text: "Abbrechen"; clicked => { root.delete-account-name = ""; } }
+                    Button { text: "Löschen"; primary: true; clicked => {
+                        root.remove-account(root.delete-account-name); root.delete-account-name = "";
+                    } }
+                }
+            }
+        }
+    }
     }
