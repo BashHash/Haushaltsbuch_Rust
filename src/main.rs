@@ -56,15 +56,41 @@ fn format_cents(c: i64) -> String {
     format!("{}{grouped},{:02} €", if c<0 {"-"} else {""}, abs%100)
 }
 
+// Datumsfilter: TT-MM-JJJJ (auch TT.MM.JJJJ akzeptiert).
+// Ungueltige Eingaben werden nicht als Filter verwendet.
+fn parse_filter_date(value: &str) -> Option<String> {
+    if value.trim().is_empty() {return None;}
+    parse_date(&value.trim().replace('-', ".")).ok()
+}
+fn parse_optional_filter_amount(s: &str) -> Option<i64> {if s.trim().is_empty(){None}else{parse_cents(s).ok()}}
 fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     let search = ui.get_search_text().to_string().to_lowercase();
     let mut stmt = conn.prepare("SELECT id, datum, kategorie, beschreibung, konto, betrag_cent, paypal, regelmaessig FROM bookings ORDER BY datum DESC, id DESC")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?)))?;
+    let from=parse_filter_date(&ui.get_booking_filter_from());
+    let to=parse_filter_date(&ui.get_booking_filter_to());
+    let min=parse_optional_filter_amount(&ui.get_booking_filter_min());
+    let max=parse_optional_filter_amount(&ui.get_booking_filter_max());
+    let category=ui.get_booking_filter_category().to_string();
+    let account=ui.get_booking_filter_account().to_string();
     let mut items=Vec::new();
     for row in rows {
         let (id,date,cat,desc,acc,cents,paypal,regular)=row?;
         if !search.is_empty() && !format!("{cat} {desc} {acc} {date}").to_lowercase().contains(&search) {continue;}
+        if let Some(ref start)=from {if date.as_str() < start.as_str() {continue;}}
+        if let Some(ref end)=to {if date.as_str() > end.as_str() {continue;}}
+        if let Some(n)=min {if cents < n {continue;}}
+        if let Some(n)=max {if cents > n {continue;}}
+        if !category.is_empty() && category!="Alle Kategorien" && cat!=category {continue;}
+        if !account.is_empty() && account!="Alle Konten" && acc!=account {continue;}
         items.push(BookingRow { id: id as i32, date: display_date(&date).into(), category: cat.into(), description: desc.into(), account: acc.into(), amount: format_cents(cents).into(), paypal: paypal!=0, regular: regular!=0 });
+    }
+    match ui.get_booking_sort().as_str() {
+        "Betrag aufsteigend" => items.sort_by_key(|b| parse_cents(b.amount.as_str()).unwrap_or(0)),
+        "Betrag absteigend" => items.sort_by_key(|b| -parse_cents(b.amount.as_str()).unwrap_or(0)),
+        "Kategorie" => items.sort_by(|a,b| a.category.cmp(&b.category)),
+        "Datum aufsteigend" => items.reverse(),
+        _ => {}
     }
     ui.set_bookings(ModelRc::new(VecModel::from(items)));
     let (income,expenses):(i64,i64)=conn.query_row("SELECT COALESCE(SUM(CASE WHEN betrag_cent > 0 THEN betrag_cent ELSE 0 END),0), COALESCE(SUM(CASE WHEN betrag_cent < 0 THEN -betrag_cent ELSE 0 END),0) FROM bookings",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -96,6 +122,34 @@ fn refresh_templates(ui:&MainWindow,conn:&Connection)->rusqlite::Result<()> {
     let names=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     ui.set_manual_template_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
     Ok(())
+}
+const MONTHS_DE: [&str;12] = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
+fn month_days(year:i32,month:i32)->i32 {
+    match month {4|6|9|11=>30,2=>if year%400==0 || (year%4==0 && year%100!=0){29}else{28},_=>31}
+}
+fn weekday_monday_zero(year:i32,month:i32,day:i32)->i32 {
+    let offsets=[0,3,2,5,0,3,5,1,4,6,2,4];
+    let y=if month<3 {year-1}else{year};
+    let sunday_zero=(y+y/4-y/100+y/400+offsets[(month-1) as usize]+day)%7;
+    (sunday_zero+6)%7
+}
+fn refresh_german_calendar(ui:&MainWindow) {
+    let year=ui.get_german_calendar_year();let month=ui.get_german_calendar_month();
+    if !(1900..=2200).contains(&year) || !(1..=12).contains(&month){return;}
+    let offset=weekday_monday_zero(year,month,1);
+    let count=month_days(year,month);
+    let mut weeks=Vec::new();
+    for w in 0..6 {
+        let mut days=Vec::new();
+        for d in 0..7 {
+            let number=w*7+d-offset+1;
+            let valid=number>=1 && number<=count;
+            days.push(GermanCalendarDay {day:if valid{number}else{0},label:if valid{number.to_string().into()}else{" ".into()},valid});
+        }
+        weeks.push(GermanCalendarWeek{days:ModelRc::new(VecModel::from(days))});
+    }
+    ui.set_german_calendar_heading(format!("{} {}",MONTHS_DE[(month-1) as usize],year).into());
+    ui.set_german_calendar_weeks(ModelRc::new(VecModel::from(weeks)));
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = database_path();
@@ -130,7 +184,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             load(&ui,&conn).map_err(|e|e.to_string())?;
             Ok(())
         })();
-        match result { Ok(())=>{ui.set_form_open(false);ui.set_status_text("Buchung gespeichert.".into());},Err(e)=>ui.set_status_text(format!("Fehler: {e}").into()) }
+        match result { Ok(())=>{
+            if ui.get_booking_save_next() && id<0 {
+                ui.set_form_description("".into());
+                ui.set_form_amount("".into());
+                ui.set_form_paypal(false);
+                ui.set_form_regular(false);
+                ui.set_editing_id(-1);
+                ui.set_status_text("Buchung gespeichert. Nächste Buchung eingeben.".into());
+            } else {
+                ui.set_form_open(false);
+                ui.set_status_text("Buchung gespeichert.".into());
+            }
+            ui.set_booking_save_next(false);
+        },Err(e)=>{ui.set_booking_save_next(false);ui.set_status_text(format!("Fehler: {e}").into());} }
     });
     let weak=ui.as_weak();let db_del=db.clone();
     ui.on_delete_booking(move |id| {
@@ -144,7 +211,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak=ui.as_weak();let db_filter=db.clone();
     ui.on_refresh_bookings(move |_| {
         let Some(ui)=weak.upgrade() else{return};
-        if let Err(e)=load(&ui,&db_filter.borrow()){ui.set_status_text(format!("Fehler: {e}").into());}
+        let from=ui.get_booking_filter_from();let to=ui.get_booking_filter_to();
+        for (label,value) in [("Von",from.as_str()),("Bis",to.as_str())] {
+            if !value.trim().is_empty() && parse_filter_date(value).is_none() {
+                ui.set_status_text(format!("Ungültiges {}-Datum: Bitte TT-MM-JJJJ eingeben.",label).into());return;
+            }
+        }
+        if let (Some(start),Some(end))=(parse_filter_date(&from),parse_filter_date(&to)) {
+            if start>end {ui.set_status_text("Von-Datum liegt nach Bis-Datum.".into());return;}
+        }
+        for (label,value) in [("Mindestbetrag",ui.get_booking_filter_min()),("Höchstbetrag",ui.get_booking_filter_max())] {
+            if !value.trim().is_empty() && parse_cents(value.as_str()).is_err() {
+                ui.set_status_text(format!("Ungültiger {}.",label).into());return;
+            }
+        }
+        if let (Ok(min),Ok(max))=(parse_cents(&ui.get_booking_filter_min()),parse_cents(&ui.get_booking_filter_max())) {
+            if min>max {ui.set_status_text("Mindestbetrag liegt über Höchstbetrag.".into());return;}
+        }
+        ui.invoke_booking_clear_selection();
+        match load(&ui,&db_filter.borrow()) {Ok(())=>ui.set_status_text("Buchungsfilter aktualisiert.".into()),Err(e)=>ui.set_status_text(format!("Fehler: {e}").into())}
     });
     let weak=ui.as_weak(); let db_acc=db.clone();
     ui.on_save_account(move |old,name,opening| {
@@ -345,6 +430,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       });
     }
     refresh_templates(&ui,&db.borrow())?;
+    { let weak=ui.as_weak(); let db=db.clone(); let selected=Rc::new(RefCell::new(std::collections::BTreeSet::<i64>::new()));
+      let selected_toggle=selected.clone();let weak_toggle=weak.clone();
+      let selected_clear=selected.clone();let weak_clear=weak.clone();
+      ui.on_booking_clear_selection(move || {
+        selected_clear.borrow_mut().clear();
+        if let Some(ui)=weak_clear.upgrade(){ui.set_booking_selected_count(0);}
+      });
+      ui.on_booking_select_toggle(move |id,checked| {
+        if checked {selected_toggle.borrow_mut().insert(id as i64);}else{selected_toggle.borrow_mut().remove(&(id as i64));}
+        if let Some(ui)=weak_toggle.upgrade(){ui.set_booking_selected_count(selected_toggle.borrow().len() as i32);}
+      });
+      ui.on_booking_delete_selected(move || {
+        let Some(ui)=weak.upgrade() else{return};
+        let ids:Vec<i64>=selected.borrow().iter().copied().collect();
+        let result=(|| -> Result<(),String> {
+          if ids.is_empty(){return Err("Keine Buchungen ausgewählt.".into());}
+          let conn=db.borrow();
+          let tx=conn.unchecked_transaction().map_err(|e|e.to_string())?;
+          for id in &ids {
+            let linked:i64=tx.query_row("SELECT COUNT(*) FROM transfer_links WHERE outgoing_id=?1 OR incoming_id=?1",params![id],|row|row.get(0)).map_err(|e|e.to_string())?;
+            if linked>0 {return Err("Umbuchungen bitte über Umbuchungen / Vorlagen löschen.".into());}
+            tx.execute("DELETE FROM bookings WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
+          }
+          tx.commit().map_err(|e|e.to_string())?;
+          selected.borrow_mut().clear();ui.set_booking_selected_count(0);
+          load(&ui,&conn).map_err(|e|e.to_string())?;Ok(())
+        })();
+        ui.set_booking_bulk_confirm(false);
+        ui.set_status_text(match result {Ok(())=>format!("{} Buchungen gelöscht.",ids.len()),Err(e)=>format!("Mehrfachauswahl: {e}")}.into());
+      });
+    }
+    { let weak=ui.as_weak();
+      ui.on_booking_date_picked(move |day,month,year| {
+        if let Some(ui)=weak.upgrade(){ui.set_form_date(format!("{day:02}.{month:02}.{year:04}").into());}
+      });
+    }
+    {let weak=ui.as_weak();
+      ui.on_german_calendar_refresh(move || {
+        if let Some(ui)=weak.upgrade(){
+          let date=ui.get_form_date().to_string();
+          if let Ok(iso)=parse_date(&date) {
+            let parts:Vec<i32>=iso.split('-').filter_map(|p|p.parse().ok()).collect();
+            if parts.len()==3 {ui.set_german_calendar_year(parts[0]);ui.set_german_calendar_month(parts[1]);}
+          }
+          refresh_german_calendar(&ui);
+        }
+      });
+    }
+    {let weak=ui.as_weak();
+      ui.on_german_calendar_shift(move |delta| {
+        if let Some(ui)=weak.upgrade(){
+          let mut year=ui.get_german_calendar_year();let mut month=ui.get_german_calendar_month()+delta;
+          if month<1 {month=12;year-=1;}else if month>12 {month=1;year+=1;}
+          if (1900..=2200).contains(&year){ui.set_german_calendar_year(year);ui.set_german_calendar_month(month);refresh_german_calendar(&ui);}
+        }
+      });
+    }
     ui.run()?;
     Ok(())
 }
