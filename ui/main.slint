@@ -71,7 +71,26 @@ export struct PivotSummaryRow { category: string, amount: string, }
 
 export struct ChartBar { label: string, income: float, expense: float, balance: float }
 export struct ChartAccount { name: string, opening: string, ending: string, change: string }
+export struct ManualTransferRow { id: int, date: string, source: string, target: string, amount: string, description: string }
 export component MainWindow inherits Window {
+    in-out property <[ManualTransferRow]> manual-transfer-rows;
+    in-out property <int> manual-delete-id: -1;
+    callback manual-transfer-delete(int);
+    in-out property <string> manual-date: "";
+    in-out property <string> manual-source: "";
+    in-out property <string> manual-target: "";
+    in-out property <string> manual-amount: "";
+    in-out property <string> manual-description: "";
+    in-out property <string> manual-template-name: "";
+    in-out property <[string]> manual-template-names;
+    callback manual-transfer(string,string,string,string,string);
+    callback manual-template-save(string);
+    callback manual-template-rename(string,string);
+    callback manual-template-delete(string);
+    in-out property <string> manual-template-edit-old: "";
+    in-out property <string> manual-template-edit-new: "";
+    in-out property <string> manual-template-delete-name: "";
+    callback manual-template-apply(string);
     in-out property <string> transfer-path: "";
     in-out property <string> transfer-status: "Dateipfad eingeben (CSV, JSON oder XLSX).";
     in-out property <bool> transfer-ready: false;
@@ -80,7 +99,7 @@ export component MainWindow inherits Window {
     callback transfer-import(string);
     callback transfer-export(string);
 
-    title: "Haushaltsbuch 0.5.0";
+    title: "Haushaltsbuch 0.8.0";
     preferred-width: 1250px;
     preferred-height: 800px;
     min-width: 900px;
@@ -213,7 +232,8 @@ export component MainWindow inherits Window {
                     active: root.page == 3; 
                     selected => { root.page = 3; } 
                     }
-                NavItem { 
+                NavItem { label: "Umbuchungen / Vorlagen"; active: root.page == 6; selected => { root.page = 6; } }
+                NavItem {
                     label: "Einstellungen"; 
                     active: root.page == 4; 
                     selected => { root.page = 4; } 
@@ -223,7 +243,7 @@ export component MainWindow inherits Window {
                     background: transparent; 
                     }
                 Text { 
-                    text: "Version 0.7.0"; 
+                    text: "Version 0.8.0"; 
                     color: #9db3cc; 
                     font-size: 12px; 
                     }
@@ -238,7 +258,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout { 
                     spacing: 12px;
                     Text { 
-                        text: root.page == 0 ? "Dashboard" : root.page == 1 ? "Buchungen" : root.page == 2 ? "Auswertungen" : root.page == 3 ? "Konten" : root.page == 5 ? "Diagramme" : "Einstellungen";
+                        text: root.page == 0 ? "Dashboard" : root.page == 1 ? "Buchungen" : root.page == 2 ? "Auswertungen" : root.page == 3 ? "Konten" : root.page == 5 ? "Diagramme" : root.page == 6 ? "Umbuchungen / Vorlagen" : "Einstellungen";
                         color: root.dark-mode ? #f8fafc : #152b48; 
                         font-size: 29px; 
                         font-weight: 700; 
@@ -699,6 +719,66 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+                if root.page == 6 : VerticalLayout {
+                    spacing: 14px;
+                    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; min-height: 330px;
+                        VerticalLayout { padding: 18px; spacing: 9px;
+                            Text { text: "Manuelle Umbuchung"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                            Text { text: "Datum (TT.MM.JJJJ)"; color: root.dark-mode ? white : #334155; }
+                            LineEdit { text <=> root.manual-date; placeholder-text: "31.12.2026"; }
+                            HorizontalLayout { spacing: 10px;
+                                VerticalLayout { Text { text: "Von Konto"; color: root.dark-mode ? white : #334155; }
+                                    source-combo := ComboBox { model: root.account-names; current-index: 0; selected(v) => { root.manual-source = v; } }
+                                }
+                                VerticalLayout { Text { text: "Nach Konto"; color: root.dark-mode ? white : #334155; }
+                                    target-combo := ComboBox { model: root.account-names; current-index: 0; selected(v) => { root.manual-target = v; } }
+                                }
+                            }
+                            LineEdit { text <=> root.manual-amount; placeholder-text: "Positiver Betrag, z. B. 250,00"; }
+                            LineEdit { text <=> root.manual-description; placeholder-text: "Verwendungszweck"; }
+                            Button { text: "Umbuchung jetzt speichern"; primary: true; clicked => {
+                                root.manual-transfer(root.manual-date,source-combo.current-value,target-combo.current-value,root.manual-amount,root.manual-description);
+                            } }
+                        }
+                    }
+                    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; min-height: 220px;
+                        VerticalLayout { padding: 18px; spacing: 10px;
+                            Text { text: "Buchungsvorlagen (nur manuell)"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                            Text { text: "Zum Speichern einer Vorlage zuerst die Buchungsmaske ausfüllen. Die Vorlage erzeugt keine Buchung."; wrap: word-wrap; color: root.dark-mode ? white : #334155; }
+                            HorizontalLayout { spacing: 8px;
+                                LineEdit { text <=> root.manual-template-name; placeholder-text: "Name der Vorlage"; horizontal-stretch: 1; }
+                                Button { text: "Aktuelle Buchung als Vorlage speichern"; clicked => { root.manual-template-save(root.manual-template-name); } }
+                            }
+                            for name in root.manual-template-names : HorizontalLayout { spacing: 8px;
+                                Text { text: name; horizontal-stretch: 1; color: root.dark-mode ? white : #334155; }
+                                Button { text: "In Buchungsmaske übernehmen"; clicked => { root.manual-template-apply(name); } }
+                                Button { text: "Umbenennen"; clicked => { root.manual-template-edit-old = name; root.manual-template-edit-new = name; } }
+                                Button { text: "Löschen"; clicked => { root.manual-template-delete-name = name; } }
+                            }
+                        }
+                    }
+                    Rectangle { background: root.dark-mode ? #334155 : white; border-radius: 14px; vertical-stretch: 1;
+                        VerticalLayout { padding: 14px; spacing: 8px;
+                            Text { text: "Gespeicherte Umbuchungen"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                            ScrollView { vertical-stretch: 1;
+                                VerticalLayout { spacing: 5px;
+                                    for t in root.manual-transfer-rows : Rectangle { height: 58px; background: root.dark-mode ? #273449 : #f8fafc; border-radius: 8px;
+                                        HorizontalLayout { padding: 6px; spacing: 9px;
+                                            Text { text: t.date; width: 90px; color: root.dark-mode ? white : #334155; vertical-alignment: center; }
+                                            VerticalLayout { horizontal-stretch: 1;
+                                                Text { text: t.source + " → " + t.target; color: root.dark-mode ? white : #334155; font-weight: 700; }
+                                                Text { text: t.description; color: root.dark-mode ? #cbd5e1 : #64748b; font-size: 12px; }
+                                            }
+                                            Text { text: t.amount; width: 105px; color: root.dark-mode ? white : #334155; vertical-alignment: center; }
+                                            Button { text: "Löschen"; clicked => { root.manual-delete-id = t.id; } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text { text: root.status-text; color: root.dark-mode ? white : #475569; }
+                }
 if root.page == 4 : Rectangle { 
                     background: root.dark-mode ? #334155 : white; 
                     border-radius: 14px; 
@@ -788,11 +868,58 @@ Rectangle {
                 }
             }
         }
+    if root.manual-delete-id >= 0 : Rectangle { background: #00000088;
+        Rectangle { 
+            width: 480px; 
+            height: 200px; 
+            x: (parent.width - self.width) / 2; 
+            y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 20px; spacing: 14px;
+                Text { text: "Umbuchung vollständig löschen?"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                Text { text: "Beide zugehörigen Buchungen werden gelöscht. Dieser Vorgang kann nicht rückgängig gemacht werden.";
+                    wrap: word-wrap; color: root.dark-mode ? #cbd5e1 : #475569; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout { spacing: 12px;
+                    Button { text: "Abbrechen"; clicked => { root.manual-delete-id = -1; } }
+                    Button { text: "Beide löschen"; primary: true; clicked => { root.manual-transfer-delete(root.manual-delete-id); } }
+                }
+            }
+        }
+    }
+    if root.manual-template-edit-old != "" : Rectangle { background: #00000088;
+        Rectangle { width: 470px; height: 220px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 20px; spacing: 12px;
+                Text { text: "Vorlage umbenennen"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                LineEdit { text <=> root.manual-template-edit-new; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout { spacing: 10px;
+                    Button { text: "Abbrechen"; clicked => { root.manual-template-edit-old = ""; } }
+                    Button { text: "Speichern"; primary: true; clicked => { root.manual-template-rename(root.manual-template-edit-old,root.manual-template-edit-new); } }
+                }
+            }
+        }
+    }
+    if root.manual-template-delete-name != "" : Rectangle { background: #00000088;
+        Rectangle { width: 470px; height: 210px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: root.dark-mode ? #334155 : white; border-radius: 16px;
+            VerticalLayout { padding: 20px; spacing: 12px;
+                Text { text: "Vorlage wirklich löschen?"; font-size: 20px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
+                Text { text: root.manual-template-delete-name; color: root.dark-mode ? white : #334155; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout { spacing: 10px;
+                    Button { text: "Abbrechen"; clicked => { root.manual-template-delete-name = ""; } }
+                    Button { text: "Vorlage löschen"; primary: true; clicked => { root.manual-template-delete(root.manual-template-delete-name); } }
+                }
+            }
+        }
+    }
     if root.form-open : Rectangle {
         background: #00000088;
         Rectangle { 
             width: 550px; 
-            height: 555px; 
+            height: 610px; 
             x: (parent.width - self.width)/2; 
             y: (parent.height - self.height)/2;
             background: root.dark-mode ? #334155 : white; 
@@ -860,6 +987,10 @@ Rectangle {
                         checked <=> root.form-regular; 
                         }
                     }
+                HorizontalLayout { spacing: 8px;
+                    LineEdit { text <=> root.manual-template-name; placeholder-text: "Vorlagenname"; horizontal-stretch: 1; }
+                    Button { text: "Als Vorlage speichern"; clicked => { root.manual-template-save(root.manual-template-name); } }
+                }
                 Text { 
                     text: root.status-text; 
                     color: root.dark-mode ? #fca5a5 : #b91c1c; 
@@ -879,6 +1010,7 @@ Rectangle {
                         text: "Abbrechen"; 
                         clicked => { root.form-open = false; } 
                         }
+                    Button { text: "Als Vorlage"; clicked => { root.manual-template-save(root.manual-template-name); } }
                     Button { 
                         text: "Speichern"; 
                         primary: true; 

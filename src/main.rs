@@ -8,6 +8,7 @@ mod lists_extension;
 mod pivot_extension;
 mod chart_extension;
 mod transfer_extension;
+mod manual_080;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -73,9 +74,29 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     lists_extension::refresh(ui, conn)?;
     pivot_extension::refresh(ui, conn)?;
     chart_extension::refresh(ui, conn)?;
+    refresh_manual_transfers(ui,conn)?;
     Ok(())
 }
 
+fn refresh_manual_transfers(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt=conn.prepare("SELECT t.id,b.datum,b.konto,c.konto,-b.betrag_cent,b.beschreibung FROM transfer_links t JOIN bookings b ON b.id=t.outgoing_id JOIN bookings c ON c.id=t.incoming_id ORDER BY b.datum DESC,t.id DESC")?;
+    let rows=stmt.query_map([],|row|Ok(ManualTransferRow {
+        id: row.get::<_,i64>(0)? as i32,
+        date: display_date(&row.get::<_,String>(1)?).into(),
+        source: row.get::<_,String>(2)?.into(),
+        target: row.get::<_,String>(3)?.into(),
+        amount: format_cents(row.get::<_,i64>(4)?).into(),
+        description: row.get::<_,String>(5)?.into(),
+    }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    ui.set_manual_transfer_rows(ModelRc::new(VecModel::from(rows)));
+    Ok(())
+}
+fn refresh_templates(ui:&MainWindow,conn:&Connection)->rusqlite::Result<()> {
+    let mut stmt=conn.prepare("SELECT name FROM booking_templates ORDER BY name")?;
+    let names=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    ui.set_manual_template_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+    Ok(())
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = database_path();
     std::fs::create_dir_all(path.parent().ok_or("Ungültiger Datenbankpfad")?)?;
@@ -83,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, datum TEXT NOT NULL, kategorie TEXT NOT NULL, beschreibung TEXT NOT NULL, konto TEXT NOT NULL, betrag_cent INTEGER NOT NULL, paypal INTEGER NOT NULL, regelmaessig INTEGER NOT NULL);")?;
     accounts_extension::migrate(&mut conn)?;
     lists_extension::migrate(&mut conn)?;
+    manual_080::migrate(&conn)?;
     let db=Rc::new(RefCell::new(conn));
     let ui=MainWindow::new()?;
     ui.set_status_text(format!("Datenbank: {}",path.display()).into());
@@ -255,6 +277,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    // v0.8: manual-only transfer and template callbacks
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_transfer(move |date,source,target,amount,description| {
+        let Some(ui)=weak.upgrade() else {return};
+        let result=(|| -> Result<(),String> {
+          let d=parse_date(date.as_str())?;
+          let cents=parse_cents(amount.as_str())?;
+          manual_080::create_transfer(&db.borrow(),&d,source.as_str(),target.as_str(),cents,description.as_str()).map_err(|e|e.to_string())?;
+          load(&ui,&db.borrow()).map_err(|e|e.to_string())?; Ok(())
+        })();
+        match result {Ok(())=>ui.set_status_text("Umbuchung gespeichert.".into()),Err(e)=>ui.set_status_text(format!("Umbuchung: {e}").into())}
+      });
+    }
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_template_save(move |name| {
+        let Some(ui)=weak.upgrade() else{return};
+        let result=(|| -> Result<(),String> {
+          let cents=parse_cents(ui.get_form_amount().as_str())?;
+          manual_080::save_template(&db.borrow(),name.as_str(),ui.get_form_category().as_str(),ui.get_form_description().as_str(),ui.get_form_account().as_str(),cents,ui.get_form_paypal(),ui.get_form_regular()).map_err(|e|e.to_string())?;
+          refresh_templates(&ui,&db.borrow()).map_err(|e|e.to_string())?; Ok(())
+        })();
+        ui.set_status_text(match result {Ok(())=>"Vorlage gespeichert.".to_string(),Err(e)=>format!("Vorlage: {e}")}.into());
+      });
+    }
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_template_apply(move |name| {
+        let Some(ui)=weak.upgrade() else{return};
+        let result=db.borrow().query_row("SELECT kategorie,beschreibung,konto,betrag_cent,paypal,regelmaessig FROM booking_templates WHERE name=?1",[name.as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?)));
+        match result {Ok((cat,desc,acc,cents,paypal,regular))=>{
+          ui.set_editing_id(-1);ui.set_form_date("".into());ui.set_form_category(cat.into());ui.set_form_description(desc.into());ui.set_form_account(acc.into());ui.set_form_amount(format_cents(cents).into());ui.set_form_paypal(paypal!=0);ui.set_form_regular(regular!=0);ui.set_form_open(true);
+        },Err(e)=>ui.set_status_text(format!("Vorlage: {e}").into())}
+      });
+    }
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_transfer_delete(move |id| {
+        let Some(ui)=weak.upgrade() else{return};
+        let result=(|| -> Result<(),String> {
+          manual_080::delete_transfer(&db.borrow(),id as i64).map_err(|e|e.to_string())?;
+          load(&ui,&db.borrow()).map_err(|e|e.to_string())?;
+          Ok(())
+        })();
+        match result {Ok(())=>{ui.set_manual_delete_id(-1);ui.set_status_text("Umbuchung vollständig gelöscht.".into());},Err(e)=>ui.set_status_text(format!("Fehler beim Löschen: {e}").into())}
+      });
+    }
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_template_rename(move |old,new_name| {
+        let Some(ui)=weak.upgrade() else{return};
+        let result=(|| -> Result<(),String> {
+          let name=new_name.trim();
+          if name.is_empty(){return Err("Neuer Vorlagenname fehlt.".into());}
+          let changed=db.borrow().execute("UPDATE booking_templates SET name=?1 WHERE name=?2",params![name,old.as_str()]).map_err(|e|e.to_string())?;
+          if changed==0{return Err("Vorlage nicht gefunden.".into());}
+          refresh_templates(&ui,&db.borrow()).map_err(|e|e.to_string())?;Ok(())
+        })();
+        match result {Ok(())=>{ui.set_manual_template_edit_old("".into());ui.set_status_text("Vorlage umbenannt.".into());},Err(e)=>ui.set_status_text(format!("Vorlage: {e}").into())}
+      });
+    }
+    { let weak=ui.as_weak(); let db=db.clone();
+      ui.on_manual_template_delete(move |name| {
+        let Some(ui)=weak.upgrade() else{return};
+        let result=(|| -> Result<(),String> {
+          db.borrow().execute("DELETE FROM booking_templates WHERE name=?1",[name.as_str()]).map_err(|e|e.to_string())?;
+          refresh_templates(&ui,&db.borrow()).map_err(|e|e.to_string())?;Ok(())
+        })();
+        match result {Ok(())=>{ui.set_manual_template_delete_name("".into());ui.set_status_text("Vorlage gelöscht.".into());},Err(e)=>ui.set_status_text(format!("Vorlage: {e}").into())}
+      });
+    }
+    refresh_templates(&ui,&db.borrow())?;
     ui.run()?;
     Ok(())
 }
