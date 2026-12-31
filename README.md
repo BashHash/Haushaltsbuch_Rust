@@ -1,4 +1,4 @@
-# Haushaltsbuch 0.5.0: Buchungsverwaltung
+# Haushaltsbuch 0.7.0: Buchungsverwaltung
 
 **Bitte zuerst deinen bisherigen Projektordner sichern.** Diese Version ersetzt die Slint-Oberfläche und die Rust-Hauptdatei. Bestehende JSON-/SQLite-Dateien der Python-Version werden **nicht** automatisch importiert oder überschrieben.
 

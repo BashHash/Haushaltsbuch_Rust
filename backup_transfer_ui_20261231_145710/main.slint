@@ -143,6 +143,15 @@ export component MainWindow inherits Window {
     in-out property <[ChartBar]> chart-regular;
     in-out property <[ChartAccount]> chart-account-rows;
     in-out property <string> chart-total: "0,00 €";
+    in-out property <string> chart-line-path: "";
+    in-out property <string> chart-line-start: "";
+    in-out property <string> chart-line-end: "";
+    in-out property <string> chart-scale-text: "";
+    in-out property <string> chart-axis-max: "";
+    in-out property <string> chart-axis-mid: "";
+    in-out property <string> chart-line-high: "";
+    in-out property <string> chart-line-mid: "";
+    in-out property <string> chart-line-low: "";
     callback chart-refresh();
 
     callback save-booking(string, string, string, string, string, bool, bool, int);
@@ -575,16 +584,20 @@ export component MainWindow inherits Window {
                                     Text { text: "Einnahmen (grün), Ausgaben (rot) und Saldo (blau) je Monat"; color: root.dark-mode ? white : #152b48; font-size: 16px; }
                                     HorizontalLayout {
                                         spacing: 8px;
+                                        Rectangle {
+                                            width: 105px; height: 225px; background: transparent;
+                                            Text { text: root.chart-axis-max; y: 18px; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                            Text { text: root.chart-axis-mid; y: 118px; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                            Text { text: "0,00 €"; y: 210px; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                        }
                                         for bar in root.chart-bars : VerticalLayout {
                                             spacing: 4px; horizontal-stretch: 1;
                                             Rectangle {
                                                 height: 225px; background: transparent;
-                                                HorizontalLayout {
-                                                    alignment: end; spacing: 3px;
-                                                    Rectangle { width: 13px; height: bar.income * 200px; background: #22c55e; }
-                                                    Rectangle { width: 13px; height: bar.expense * 200px; background: #ef4444; }
-                                                    Rectangle { width: 13px; height: (bar.balance < 0 ? -bar.balance : bar.balance) * 200px; background: #60a5fa; }
-                                                }
+                                                // FIX_AXIS_LAYOUT_060: all columns grow upwards from the same baseline.
+                                                Rectangle { x: 3px; width: 13px; height: bar.income * 200px; y: parent.height - self.height; background: #22c55e; }
+                                                Rectangle { x: 19px; width: 13px; height: bar.expense * 200px; y: parent.height - self.height; background: #ef4444; }
+                                                Rectangle { x: 35px; width: 13px; height: (bar.balance < 0 ? -bar.balance : bar.balance) * 200px; y: parent.height - self.height; background: #60a5fa; }
                                             }
                                             Text { text: bar.label; horizontal-alignment: center; color: root.dark-mode ? white : #334155; font-size: 11px; }
                                         }
@@ -592,15 +605,71 @@ export component MainWindow inherits Window {
                                 }
                             }
                             Rectangle {
-                                background: root.dark-mode ? #334155 : white; border-radius: 12px; height: 170px;
+                                background: root.dark-mode ? #334155 : white; border-radius: 12px;
+                                height: 280px;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 8px;
+                                    Text { text: "Kumulierter Saldo der gefilterten Buchungen"; font-size: 16px; color: root.dark-mode ? white : #152b48; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            width: 105px;
+                                            Text { text: root.chart-line-high; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                            Rectangle { vertical-stretch: 1; background: transparent; }
+                                            Text { text: root.chart-line-mid; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                            Rectangle { vertical-stretch: 1; background: transparent; }
+                                            Text { text: root.chart-line-low; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                        }
+                                        Rectangle {
+                                        background: root.dark-mode ? #273449 : #f8fafc;
+                                        horizontal-stretch: 1;
+                                        Path {
+                                            width: parent.width; height: parent.height;
+                                            viewbox-width: 1000; viewbox-height: 200;
+                                            commands: root.chart-line-path;
+                                            stroke: #60a5fa; stroke-width: 3px;
+                                            fill: transparent;
+                                        }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        Text { text: root.chart-line-start; horizontal-stretch: 1; color: root.dark-mode ? white : #334155; }
+                                        Text { text: root.chart-line-end; color: root.dark-mode ? white : #334155; }
+                                    }
+                                    Text { text: root.chart-scale-text; color: root.dark-mode ? #cbd5e1 : #64748b; font-size: 12px; }
+                                }
+                            }
+                            Rectangle {
+                                background: root.dark-mode ? #334155 : white; border-radius: 12px; height: 205px;
                                 VerticalLayout {
                                     padding: 14px; spacing: 10px;
                                     Text { text: "Regelmäßige / unregelmäßige Buchungen"; color: root.dark-mode ? white : #152b48; font-size: 16px; }
                                     for bar in root.chart-regular : HorizontalLayout {
                                         spacing: 8px;
-                                        Text { text: bar.label; min-width: 120px; color: root.dark-mode ? white : #334155; }
-                                        Rectangle { width: bar.income * 280px; height: 18px; background: #22c55e; }
-                                        Rectangle { width: bar.expense * 280px; height: 18px; background: #ef4444; }
+                                        Text { text: bar.label; width: 120px; color: root.dark-mode ? white : #334155; }
+                                        Rectangle {
+                                            width: 280px;
+                                            height: 18px;
+                                            horizontal-stretch: 0;
+                                            background: root.dark-mode ? #273449 : #f1f5f9;
+                                            Rectangle { width: bar.income * 280px; height: 8px; y: 0px; background: #22c55e; }
+                                            Rectangle { width: bar.expense * 280px; height: 8px; y: 10px; background: #ef4444; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle { width: 120px; background: transparent; }
+                                        VerticalLayout {
+                                            width: 280px;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                width: 280px; height: 19px; background: transparent;
+                                                Text { text: "0,00 €"; x: 0px; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                                Text { text: root.chart-axis-mid; x: 140px; horizontal-alignment: center; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                                Text { text: root.chart-axis-max; x: 235px; horizontal-alignment: right; color: root.dark-mode ? white : #334155; font-size: 11px; }
+                                            }
+                                            Text { text: "Achse: Betrag in EUR   |   Grün: Einnahmen   Rot: Ausgaben"; color: root.dark-mode ? #cbd5e1 : #64748b; font-size: 10px; }
+                                        }
                                     }
                                 }
                             }
@@ -608,7 +677,7 @@ export component MainWindow inherits Window {
                                 background: root.dark-mode ? #334155 : white; border-radius: 12px; min-height: 150px;
                                 VerticalLayout {
                                     padding: 14px; spacing: 9px;
-                                    Text { text: "Konten: Anfangsbestand / Endbestand / Veränderung"; color: root.dark-mode ? white : #152b48; font-size: 16px; }
+                                    Text { text: "Konten: Anfangsbestand / aktueller Kontostand / gefilterte Veränderung"; color: root.dark-mode ? white : #152b48; font-size: 16px; }
                                     for a in root.chart-account-rows : HorizontalLayout {
                                         spacing: 10px;
                                         Text { text: a.name; horizontal-stretch: 1; color: root.dark-mode ? white : #334155; }
@@ -650,17 +719,27 @@ if root.page == 4 : Rectangle {
                         
                         Text { text: "Kategorien"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
                         HorizontalLayout { spacing: 8px;
-                            ComboBox { model: root.category-names; current-value <=> root.selected-category; horizontal-stretch: 1; }
+                            category-selection := ComboBox { 
+                                model: root.category-names; 
+                                current-index: 0;
+                                horizontal-stretch: 1; 
+                                selected(value) => {root.selected-category = value;}
+                                }
                             Button { text: "Neu"; primary: true; clicked => { root.list-kind = "category"; root.list-old = ""; root.list-value = ""; root.list-error = ""; root.list-dialog-open = true; } }
-                            Button { text: "Bearbeiten"; clicked => { if (root.selected-category != "") { root.list-kind = "category"; root.list-old = root.selected-category; root.list-value = root.selected-category; root.list-error = ""; root.list-dialog-open = true; } } }
-                            Button { text: "Löschen"; clicked => { if (root.selected-category != "") { root.list-kind = "category"; root.list-delete-name = root.selected-category; } } }
+                            Button { text: "Bearbeiten"; clicked => { if (category-selection.current-value != "") { root.list-kind = "category"; root.list-old = category-selection.current-value; root.list-value = category-selection.current-value; root.list-error = ""; root.list-dialog-open = true; } } }
+                            Button { text: "Löschen"; clicked => { if (category-selection.current-value != "") { root.list-kind = "category"; root.list-delete-name = category-selection.current-value; } } }
                         }
                         Text { text: "Beschreibungen"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
                         HorizontalLayout { spacing: 8px;
-                            ComboBox { model: root.description-names; current-value <=> root.selected-description; horizontal-stretch: 1; }
+                            description-selection := ComboBox { 
+                                model: root.description-names; 
+                                current-index: 0;
+                                horizontal-stretch: 1; 
+                                selected(value) => {root.selected-description = value;}
+                                }
                             Button { text: "Neu"; primary: true; clicked => { root.list-kind = "description"; root.list-old = ""; root.list-value = ""; root.list-error = ""; root.list-dialog-open = true; } }
-                            Button { text: "Bearbeiten"; clicked => { if (root.selected-description != "") { root.list-kind = "description"; root.list-old = root.selected-description; root.list-value = root.selected-description; root.list-error = ""; root.list-dialog-open = true; } } }
-                            Button { text: "Löschen"; clicked => { if (root.selected-description != "") { root.list-kind = "description"; root.list-delete-name = root.selected-description; } } }
+                            Button { text: "Bearbeiten"; clicked => { if (description-selection.current-value != "") { root.list-kind = "description"; root.list-old = description-selection.current-value; root.list-value = description-selection.current-value; root.list-error = ""; root.list-dialog-open = true; } } }
+                            Button { text: "Löschen"; clicked => { if (description-selection.current-value != "") { root.list-kind = "description"; root.list-delete-name = description-selection.current-value; } } }
                         }
                         Text { text: root.list-error; color: #ef4444; font-size: 13px; }
 Rectangle { 

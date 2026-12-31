@@ -72,6 +72,14 @@ export struct PivotSummaryRow { category: string, amount: string, }
 export struct ChartBar { label: string, income: float, expense: float, balance: float }
 export struct ChartAccount { name: string, opening: string, ending: string, change: string }
 export component MainWindow inherits Window {
+    in-out property <string> transfer-path: "";
+    in-out property <string> transfer-status: "Dateipfad eingeben (CSV, JSON oder XLSX).";
+    in-out property <bool> transfer-ready: false;
+    callback transfer-choose-file(bool);
+    callback transfer-preview(string) -> bool;
+    callback transfer-import(string);
+    callback transfer-export(string);
+
     title: "Haushaltsbuch 0.5.0";
     preferred-width: 1250px;
     preferred-height: 800px;
@@ -215,7 +223,7 @@ export component MainWindow inherits Window {
                     background: transparent; 
                     }
                 Text { 
-                    text: "Version 0.5.0"; 
+                    text: "Version 0.7.0"; 
                     color: #9db3cc; 
                     font-size: 12px; 
                     }
@@ -716,6 +724,35 @@ if root.page == 4 : Rectangle {
                             text: "SQLite-Datenbank: haushaltsbuch.db im lokalen Benutzerverzeichnis.";
                             color: root.dark-mode ? #cbd5e1 : #64748b; 
                             }
+                        Rectangle {
+                            background: root.dark-mode ? #273449 : #f8fafc;
+                            border-radius: 10px;
+                            height: 220px;
+                            VerticalLayout {
+                                padding: 10px; spacing: 7px;
+                                Text { text: "Datenverwaltung: Import / Export"; color: root.dark-mode ? white : #152b48; font-size: 17px; font-weight: 700; }
+                                LineEdit {
+                                    placeholder-text: "C:\\temp\\buchungen.xlsx (vollstaendiger Dateipfad)";
+                                    text <=> root.transfer-path;
+                                    edited(_) => { root.transfer-ready = false; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Button { text: "Datei fuer Import..."; clicked => { root.transfer-ready = false; root.transfer-choose-file(true); } }
+                                    Button { text: "Ziel fuer Export..."; clicked => { root.transfer-ready = false; root.transfer-choose-file(false); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Button { text: "Exportieren"; clicked => { root.transfer-ready = false; root.transfer-export(root.transfer-path); } }
+                                    Button { text: "Import pruefen"; clicked => { root.transfer-ready = root.transfer-preview(root.transfer-path); } }
+                                    Button { text: "Import ausfuehren"; primary: true; enabled: root.transfer-ready;
+                                        clicked => { root.transfer-ready = false; root.transfer-import(root.transfer-path); }
+                                    }
+                                }
+                                Text { text: root.transfer-status; wrap: word-wrap; color: root.dark-mode ? #cbd5e1 : #475569; font-size: 12px; }
+                            }
+                        }
+
                         
                         Text { text: "Kategorien"; font-size: 19px; font-weight: 700; color: root.dark-mode ? white : #152b48; }
                         HorizontalLayout { spacing: 8px;

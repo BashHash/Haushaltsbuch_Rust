@@ -7,6 +7,7 @@ mod accounts_extension;
 mod lists_extension;
 mod pivot_extension;
 mod chart_extension;
+mod transfer_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -200,6 +201,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // v0.7 Import/Export: separate Weak handles avoid moved-value errors.
+    {
+        let weak = ui.as_weak();
+        ui.on_transfer_preview(move |path| {
+            let result = transfer_extension::run("import", path.as_str(), false);
+            if let Some(ui) = weak.upgrade() {
+                match result {
+                    Ok(text) => { ui.set_transfer_status(text.into()); true }
+                    Err(err) => { ui.set_transfer_status(err.into()); false }
+                }
+            } else { false }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_transfer_export(move |path| {
+            let result = transfer_extension::run("export", path.as_str(), false);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_transfer_status(result.unwrap_or_else(|e|e).into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let db_transfer_refresh = db.clone();
+        ui.on_transfer_import(move |path| {
+            let result = transfer_extension::run("import", path.as_str(), true);
+            if let Some(ui) = weak.upgrade() {
+                match result {
+                    Ok(text) => {
+                        // Aktualisiert Buchungen, Konten, Kategorien, Beschreibungen,
+                        // Pivot und Diagramme ueber die vorhandene Ladefunktion.
+                        match load(&ui, &db_transfer_refresh.borrow()) {
+                            Ok(()) => ui.set_transfer_status(format!("{} | Alle Ansichten aktualisiert.", text).into()),
+                            Err(e) => ui.set_transfer_status(format!("Import erfolgreich, aber Aktualisierung fehlgeschlagen: {e}").into()),
+                        }
+                    }
+                    Err(err) => ui.set_transfer_status(err.into()),
+                }
+            }
+        });
+    }
+    {
+        let weak_choose = ui.as_weak();
+        ui.on_transfer_choose_file(move |import| {
+            if let Some(path) = transfer_extension::choose(import) {
+                if let Some(ui) = weak_choose.upgrade() {
+                    ui.set_transfer_path(path.into());
+                    ui.set_transfer_ready(false);
+                    ui.set_transfer_status("Datei ausgewaehlt. Import zuerst pruefen.".into());
+                }
+            }
+        });
+    }
     ui.run()?;
     Ok(())
 }

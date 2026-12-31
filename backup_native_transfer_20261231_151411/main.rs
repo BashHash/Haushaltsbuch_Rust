@@ -6,6 +6,8 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 mod accounts_extension;
 mod lists_extension;
 mod pivot_extension;
+mod chart_extension;
+mod transfer_extension;
 slint::include_modules!();
 
 fn database_path() -> PathBuf {
@@ -70,6 +72,7 @@ fn load(ui: &MainWindow, conn: &Connection) -> rusqlite::Result<()> {
     accounts_extension::refresh(ui, conn)?;
     lists_extension::refresh(ui, conn)?;
     pivot_extension::refresh(ui, conn)?;
+    chart_extension::refresh(ui, conn)?;
     Ok(())
 }
 
@@ -169,13 +172,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(e)=>ui.set_list_error(e.into()),
         }
     });
-    let weak=ui.as_weak(); let db_pivot=db.clone();
+
+    // Callback für Pivot-Auswertungen
+    let weak_pivot = ui.as_weak();
+    let db_pivot = db.clone();
+
     ui.on_pivot_refresh(move || {
-        let Some(ui)=weak.upgrade() else {return};
-        if let Err(e)=pivot_extension::refresh(&ui,&db_pivot.borrow()) {
-            ui.set_status_text(format!("Pivot-Fehler: {e}").into());
+        let Some(ui) = weak_pivot.upgrade() else {
+            return;
+        };
+
+        if let Err(e) = pivot_extension::refresh(&ui, &db_pivot.borrow()) {
+            ui.set_status_text(e.to_string().into());
         }
     });
+
+    // Callback für Diagramme
+    let weak_chart = ui.as_weak();
+    let db_chart = db.clone();
+
+    ui.on_chart_refresh(move || {
+        let Some(ui) = weak_chart.upgrade() else {
+            return;
+        };
+
+        if let Err(e) = chart_extension::refresh(&ui, &db_chart.borrow()) {
+            ui.set_status_text(e.to_string().into());
+        }
+    });
+
+    // v0.7 Import/Export: separate Weak handles avoid moved-value errors.
+    {
+        let weak = ui.as_weak();
+        ui.on_transfer_preview(move |path| {
+            let result = transfer_extension::run("import", path.as_str(), false);
+            if let Some(ui) = weak.upgrade() {
+                match result {
+                    Ok(text) => { ui.set_transfer_status(text.into()); true }
+                    Err(err) => { ui.set_transfer_status(err.into()); false }
+                }
+            } else { false }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_transfer_export(move |path| {
+            let result = transfer_extension::run("export", path.as_str(), false);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_transfer_status(result.unwrap_or_else(|e|e).into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_transfer_import(move |path| {
+            let result = transfer_extension::run("import", path.as_str(), true);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_transfer_status(match result {
+                    Ok(text) => format!("{}  Bitte Anwendung neu starten, um alle Ansichten zu aktualisieren.", text),
+                    Err(err) => err,
+                }.into());
+            }
+        });
+    }
     ui.run()?;
     Ok(())
 }
